@@ -1,7 +1,9 @@
 import {expect} from 'chai'
 import {createHash} from 'node:crypto'
 
+import {encrypt} from '../../src/secrets/qf1.js'
 import {fingerprint, redactedDisplay, redactedSummary, scrubConfidentialValues} from '../../src/util/redact.js'
+import {testKey} from '../secrets/plumbing-fixtures.js'
 
 const md5Prefix = (s: string) => `*****${createHash('md5').update(s).digest('hex').slice(0, 5)}`
 
@@ -68,8 +70,22 @@ describe('redact helper (qfg-38lp)', () => {
   })
 
   it('a qf1 value is scrubbed as encrypted (left as ciphertext), not hashed as confidential plaintext (qfg-mol-hle PR 4)', () => {
-    const qf1 = 'qf1:QUONFIG_KEYSET:0a1b2c3d:AAAA'
+    const qf1 = encrypt({keyset: 'QUONFIG_KEYSET', plaintext: 'FAKE_SCRUB_value_1', recipient: testKey().publicEntry})
     const doc = {default: {rules: [{value: {confidential: true, type: 'string', value: qf1}}]}}
     expect(scrubConfidentialValues(doc)).to.deep.equal(doc)
   })
+
+  // #121 fix round item 4: only a structurally valid qf1 value is ciphertext.
+  for (const lookalike of [
+    'qf1:looks-like-plaintext',
+    'qf1:QUONFIG_KEYSET:0a1b2c3d:AAAA',
+    'qf1:HOME:0a1b2c3d:FAKE_plaintext_payload_that_is_long_enough_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  ]) {
+    it(`a confidential value that only starts qf1: is hashed like any confidential value: ${lookalike.slice(0, 24)}`, () => {
+      const doc = {default: {rules: [{value: {confidential: true, type: 'string', value: lookalike}}]}}
+      const scrubbed = JSON.stringify(scrubConfidentialValues(doc))
+      expect(scrubbed).to.not.contain(lookalike)
+      expect(scrubbed).to.contain(md5Prefix(lookalike))
+    })
+  }
 })

@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto'
 
+import {parseQf1, shownKeysetName} from '../secrets/qf1.js'
+
 /**
  * Shared secret-redaction helper (qfg-38lp). Every CLI path that would show a
  * secret (or `confidential`) value goes through here instead of printing the
@@ -82,7 +84,7 @@ export const redactedSummary = ({
 export const redactedDisplay = (summary: RedactedSummary): string => {
   const kind = summary.encrypted ? 'encrypted' : 'confidential'
   // qf1: `[encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, ...]`
-  const label = summary.keyset ? `${kind} ${summary.keyset}/${summary.keyFingerprint ?? '?'}` : kind
+  const label = summary.keyset ? `${kind} ${shownKeysetName(summary.keyset)}/${summary.keyFingerprint ?? '?'}` : kind
   const head = summary.fingerprint ? `${label} ${summary.fingerprint}` : label
   const parts = [head]
   if (typeof summary.length === 'number') parts.push(`${summary.length} chars`)
@@ -92,6 +94,17 @@ export const redactedDisplay = (summary: RedactedSummary): string => {
 }
 
 type Json = unknown
+
+/** True for a string that parses as a qf1 value without a key (spec 3.5 steps 1-7). */
+const isStructurallyQf1 = (value: unknown): boolean => {
+  if (typeof value !== 'string' || !value.startsWith('qf1:')) return false
+  try {
+    parseQf1(value)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * Deep-copy a stored config document, replacing the plaintext of every
@@ -108,7 +121,9 @@ export const scrubConfidentialValues = <T>(doc: T): T => {
     for (const [k, v] of Object.entries(record)) out[k] = walk(v)
 
     // A qf1 value is ciphertext, like a decryptWith value: left as it is.
-    const qf1 = typeof record.value === 'string' && record.value.startsWith('qf1:')
+    // Only one that parses as qf1 (keyless, structure only) counts: a
+    // plaintext that merely starts `qf1:` is hashed like any other.
+    const qf1 = isStructurallyQf1(record.value)
     if (
       record.confidential === true &&
       !record.decryptWith &&

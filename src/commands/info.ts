@@ -41,12 +41,8 @@ Related commands:
     'exclude-evaluations': Flags.boolean({default: false, description: 'Exclude evaluation data'}),
   }
 
-  /** The key being shown: named in a qf1 read error, if any. */
-  private infoKey?: string
-
   public async run(): Promise<JsonObj | void> {
     const {args, flags} = await this.parse(Info)
-    this.infoKey = args.name
 
     // Fetch all configs from metadata endpoint
     const metadataRequest = await this.apiClient.post('/api/v1/metadata/list', {workspaceId: this.workspaceId})
@@ -96,13 +92,19 @@ Related commands:
       const listedAsSecret = configs.some((c) => c.key === key && c.type === 'secret')
       const fromSnapshot =
         configRequest.status === 404 && listedAsSecret ? await this.secretFromSnapshot(key, flags.workspace) : undefined
-      if (fromSnapshot) {
-        fullConfig = fromSnapshot
+      if (fromSnapshot && 'doc' in fromSnapshot) {
+        fullConfig = fromSnapshot.doc
       } else {
         let errorMsg = configRequest.error?.error || `Failed to fetch config: ${configRequest.status}`
         // Customize "Not found" to include the key name
         if (errorMsg === 'Not found' || configRequest.status === 404) {
           errorMsg = `Key ${key} not found`
+        }
+
+        // A listed secret whose snapshot read failed says why, in one clause
+        // that carries no token or URL.
+        if (fromSnapshot) {
+          errorMsg += ` (it is listed as a secret, but secrets/${key}.json could not be read from a workspace snapshot: ${fromSnapshot.why})`
         }
 
         return this.err(errorMsg, {error: errorMsg})
@@ -594,28 +596,34 @@ Related commands:
     const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
     // qf1 (plan 3.4): keyset and key fingerprint; length and tail only when
     // this machine holds the key. Decrypted for that only, never shown.
-    if (isQf1String(raw)) return redactedDisplay(qf1Summary(raw, readQf1(this.infoKey ?? '', raw, process.env)))
+    // The read's message is not shown (info displays the error class only),
+    // so no key is passed for it.
+    if (isQf1String(raw)) return redactedDisplay(qf1Summary(raw, readQf1('', raw, process.env)))
     if (value.decryptWith) return redactedDisplay(redactedSummary({ciphertext: text}))
     if (value.confidential) return redactedDisplay(redactedSummary({plaintext: text}))
     return undefined
   }
 
-  /** `secrets/<key>.json` from a workspace snapshot, or undefined when it cannot be read. */
+  /** `secrets/<key>.json` from a workspace snapshot, or a short reason (no token, no URL) why it cannot be read. */
   private async secretFromSnapshot(
     key: string,
     workspace: string | undefined,
-  ): Promise<Record<string, unknown> | undefined> {
+  ): Promise<{doc: Record<string, unknown>} | {why: string}> {
     let target: Awaited<ReturnType<typeof openCommandSnapshot>> | undefined
+    let step = 'the snapshot could not be opened'
     try {
       target = await openCommandSnapshot(this, workspace)
+      step = 'it could not be read'
       const text = target.snapshot.readFile(`secrets/${key}.json`)
-      return text === undefined ? undefined : (JSON.parse(text) as Record<string, unknown>)
+      if (text === undefined) return {why: 'it is not there'}
+      step = 'it is not valid JSON'
+      return {doc: JSON.parse(text) as Record<string, unknown>}
     } catch (error) {
       this.verboseLog(
         'secrets',
         `could not read secrets/${key}.json from a snapshot: ${error instanceof Error ? error.message : String(error)}`,
       )
-      return undefined
+      return {why: step}
     } finally {
       await target?.snapshot.cleanup().catch(() => {})
     }
