@@ -2436,7 +2436,8 @@ DESCRIPTION
   This mints a new X25519 key pair on this machine and writes ONE commit that
   adds secrets.keysets.<KEYSET>.publicKeys = [<public key>] to quonfig.json.
   Changing quonfig.json needs an admin of the workspace. It refuses a keyset
-  that already exists.
+  that already exists, and a quonfig.json not in the layout Quonfig writes
+  (two-space JSON), so that nothing but the new keyset changes.
 
   Only after the commit has landed, it prints the private key entry
   (qf1-priv-...) to stdout, once. Quonfig never stores it and the CLI does

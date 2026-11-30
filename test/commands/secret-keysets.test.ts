@@ -324,6 +324,88 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       })
   })
 
+  describe('create-keyset fix round', () => {
+    test
+      .stdout()
+      .stderr()
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json'])
+      .it('--json with stdout not a terminal still warns on stderr (item 1)', (ctx) => {
+        expect(ctx.stdout.match(PRIV_RE)).to.have.length(1)
+        expect(ctx.stderr).to.contain('stdout is not a terminal')
+        noPrivateEntryOutside(ctx.stderr)
+      })
+
+    test
+      .stdout()
+      .stderr()
+      .do(() => workspace({'quonfig.json': JSON.stringify({environments: ['production'], workspace: 'w'}, null, 4)}))
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .catch((error) => {
+        expect(error.message).to.contain('quonfig.json is not in the layout Quonfig writes')
+        expect(error.message).to.contain('nothing was written')
+        noPrivateEntryOutside(error.message)
+      })
+      .it('refuses a non-canonical quonfig.json: no push, no key (item 2)', (ctx) => {
+        expect(pushes()).to.deep.equal([])
+        noPrivateEntryOutside(ctx.stdout, ctx.stderr)
+      })
+
+    const LONG = `QUONFIG_KEYSET_${'A'.repeat(100)}`
+    test
+      .stdout()
+      .stderr()
+      .command(['secret create-keyset', LONG])
+      .it('the success instructions use the full env var name, never a cut one (item 3)', (ctx) => {
+        expect(ctx.stdout).to.contain(`env var ${LONG} on every runtime`)
+        expect(ctx.stdout).to.contain(`--keyset ${LONG}`)
+        expect(ctx.stdout).to.contain(`Created keyset ${LONG}`)
+        expect(ctx.stdout).to.not.contain(`${LONG.slice(0, 64)}...`)
+      })
+
+    test
+      .stdout()
+      .stderr()
+      .do(() => {
+        state.push = {
+          body: {
+            json: {
+              denials: [
+                {
+                  path: 'quonfig.json',
+                  reason: 'Missing required permission to edit quonfig.json: workspace.environments.manage',
+                  requiredPermission: 'workspace.environments.manage',
+                },
+              ],
+            },
+          },
+          status: 403,
+        }
+      })
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .catch((error) => {
+        expect(error.message).to.match(/nothing was written\. The server refused/)
+      })
+      .it('the 403 text joins its sentences cleanly (item 4)')
+
+    test
+      .stdout()
+      .stderr()
+      .do(() => {
+        server.use(http.post(`${api}/api/v1/configs/push`, () => HttpResponse.error()))
+      })
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .catch((error) => {
+        expect(error.message).to.match(/^Cannot create keyset: /)
+        expect(error.message).to.contain('the result is unknown')
+        expect(error.message).to.contain('qfg secret status')
+        expect(error.message).to.contain('private key was not shown')
+        noPrivateEntryOutside(error.message)
+      })
+      .it('a network error during the push prints no key and gives the unknown-result advice (item 6)', (ctx) => {
+        noPrivateEntryOutside(ctx.stdout, ctx.stderr)
+      })
+  })
+
   describe('status', () => {
     const qf1 = (keyset: string, recipient: string) => encrypt({keyset, plaintext: PLAIN, recipient})
     const always = [{operator: 'ALWAYS_TRUE'}]

@@ -4,10 +4,13 @@ import type {JsonObj} from '../../result.js'
 
 import {APICommand} from '../../index.js'
 import {KeysetCommandError, addKeysetToManifest, checkNewKeysetName} from '../../secrets/keyset-admin.js'
-import {formatPrivateKeyEntry, formatPublicKeyEntry, mintKeypair, shownKeysetName} from '../../secrets/qf1.js'
+import {formatPrivateKeyEntry, formatPublicKeyEntry, mintKeypair} from '../../secrets/qf1.js'
 import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../secrets/secret-command.js'
 import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../secrets/write-secret.js'
 import {checkmark} from '../../util/color.js'
+
+/** `text` as a sentence of its own: first letter upper case. */
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 
 /** What a refused push of quonfig.json means here: only an admin can change secrets.keysets. */
 const ADMIN_ONLY =
@@ -31,7 +34,8 @@ QUONFIG_KEYSET_PROD.
 This mints a new X25519 key pair on this machine and writes ONE commit that
 adds secrets.keysets.<KEYSET>.publicKeys = [<public key>] to quonfig.json.
 Changing quonfig.json needs an admin of the workspace. It refuses a keyset
-that already exists.
+that already exists, and a quonfig.json not in the layout Quonfig writes
+(two-space JSON), so that nothing but the new keyset changes.
 
 Only after the commit has landed, it prints the private key entry
 (qf1-priv-...) to stdout, once. Quonfig never stores it and the CLI does
@@ -98,12 +102,15 @@ printed. Writing secrets to the keyset needs only the public key.`
     const privateKey = formatPrivateKeyEntry(minted.privateKey)
     const publicKey = formatPublicKeyEntry(minted.publicKey)
     if (!process.stdout.isTTY) {
-      this.logToStderr(
-        'Warning: stdout is not a terminal, so the private key entry below went to a pipe or a file. Make sure that is not a log.',
+      // process.stderr directly: oclif's logToStderr is silent under --json,
+      // and `--json | tee ci.log` is exactly the case this warns about.
+      process.stderr.write(
+        'Warning: stdout is not a terminal, so the private key entry went to a pipe or a file. Make sure that is not a log.\n',
       )
     }
 
-    const shown = shownKeysetName(name)
+    // The full name, never cut: these are instructions to copy (spec decision 40 cuts error texts only).
+    const shown = name
     const where = this.workspaceLabel ? ` in ${this.workspaceLabel}` : ''
     const text = [
       `${checkmark} Created keyset ${shown}${where} with key ${minted.fingerprint} (commit ${commitSha}).`,
@@ -127,7 +134,7 @@ printed. Writing secrets to the keyset needs only the public key.`
   private failureText(error: unknown): string {
     if (error instanceof KeysetCommandError) return `${error.message}; nothing was written`
     if (error instanceof SecretWriteError) {
-      if (error.code === 'denied') return `${ADMIN_ONLY}; nothing was written. ${error.message}`
+      if (error.code === 'denied') return `${ADMIN_ONLY}; nothing was written. ${sentence(error.message)}`
       if (error.code === 'unknown_result' || error.code === 'server_error') {
         return (
           `${error.message}. The private key was not shown, so if the keyset did land in quonfig.json ` +
