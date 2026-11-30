@@ -56,7 +56,11 @@ export type UndeclaredKey = {
   values: number
 }
 
-/** A `secrets/` rule value that is not a well-formed qf1 string. `problem` names the class only. */
+/**
+ * A `secrets/` rule value that is not a well-formed qf1 string (`problem`
+ * names the class only), or a `variants` entry (scope `variants`, `rule` is
+ * its index), which secrets/ does not allow.
+ */
 export type InvalidValue = {file: string; problem: string; rule: number; scope: string}
 
 export type SecretStatusReport = {
@@ -147,6 +151,11 @@ export function secretStatus(input: SecretStatusInput, env: EnvLookup): SecretSt
     }
 
     const key = file.slice('secrets/'.length).replace(/\.json$/, '')
+    // Spec 10.2: `variants` is empty or absent in secrets/. Each entry is flagged, not counted on a key.
+    for (const [index] of (Array.isArray(doc.variants) ? doc.variants : []).entries()) {
+      invalidValues.push({file, problem: 'variants are not allowed in secrets/', rule: index, scope: 'variants'})
+    }
+
     for (const {rule, scope, value} of ruleValues(doc)) {
       totalValues++
       if (!isQf1String(value)) {
@@ -309,7 +318,11 @@ export function formatSecretStatus(report: SecretStatusReport): string {
     blocks.push(
       [
         'Values in secrets/ that are not valid qf1:',
-        ...report.invalidValues.map((v) => `  ${v.file} ${v.scope} rule ${v.rule}: ${v.problem}`),
+        ...report.invalidValues.map((v) =>
+          v.scope === 'variants'
+            ? `  ${v.file} variant ${v.rule}: ${v.problem}`
+            : `  ${v.file} ${v.scope} rule ${v.rule}: ${v.problem}`,
+        ),
       ].join('\n'),
     )
   }

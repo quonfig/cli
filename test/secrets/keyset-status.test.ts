@@ -223,6 +223,29 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
     expect(report.totalValues).to.equal(9)
   })
 
+  it('flags a non-empty variants list in a secrets/ document (not allowed in secrets/)', () => {
+    const docs = new Map([
+      [
+        'secrets/v.json',
+        JSON.stringify({
+          key: 'v',
+          type: 'secret',
+          valueType: 'string',
+          default: {rules: [{criteria: always, value: value(qf1('QUONFIG_KEYSET', dev.publicEntry))}]},
+          environments: [],
+          variants: [{value: value(qf1('QUONFIG_KEYSET', dev.publicEntry))}, {value: 'x'}],
+        }),
+      ],
+    ])
+    const report = secretStatus({documents: docs, quonfigJson: MANIFEST}, {})
+    expect(report.invalidValues).to.deep.equal([
+      {file: 'secrets/v.json', problem: 'variants are not allowed in secrets/', rule: 0, scope: 'variants'},
+      {file: 'secrets/v.json', problem: 'variants are not allowed in secrets/', rule: 1, scope: 'variants'},
+    ])
+    expect(report.keysets[0].keys[0].values).to.equal(1)
+    expect(formatSecretStatus(report)).to.contain('secrets/v.json variant 0: variants are not allowed in secrets/')
+  })
+
   it('counts the old-format decryptWith values left in configs/', () => {
     const report = secretStatus({documents: documents(), quonfigJson: MANIFEST}, ENV_ALL)
     expect(report.oldFormat).to.deep.equal({configs: 1, values: 2})
