@@ -72,7 +72,15 @@ export interface DiffSummary {
  * Top-level directories we present as named rows. Anything else funnels into
  * `other`. Keeping this closed-set avoids one-off typos silently looking fine.
  */
-const KNOWN_GROUPS = ['configs', 'feature-flags', 'segments', 'schemas', 'schemas-protected', 'log-levels'] as const
+const KNOWN_GROUPS = [
+  'configs',
+  'feature-flags',
+  'segments',
+  'schemas',
+  'schemas-protected',
+  'log-levels',
+  'secrets',
+] as const
 
 const DESTRUCTIVE_DELETE_COUNT = 10
 const DESTRUCTIVE_DELETE_RATIO = 0.25

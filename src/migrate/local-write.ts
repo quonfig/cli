@@ -7,6 +7,7 @@ import {deriveFollowUpFromConversionNotes, type MigrationReportData, writeMigrat
 import {detectDuplicateKeys} from './sources/launch/translate.js'
 import {type CommitSpec, MIGRATOR_IDENTITY, type PushIdentity, stackCommits} from '../util/clone-and-stack-push.js'
 import {runGit, spawnGit} from '../util/git-ops.js'
+import {KNOWN_DIRS} from '../verify/validate.js'
 import type {
   CoercedSentinelSummary,
   DroppedOverrideSummary,
@@ -549,12 +550,13 @@ export const collectLivePathsOnDisk = (dir: string): string[] => {
  * instead of aborting at the verify gate, while a byte-equal match keeps
  * today's silent-overwrite re-migration behavior. Scans every validated
  * content dir (uniqueness is pooled per workspace, so schemas-protected/
- * counts too, even though the migrator never writes there).
+ * counts too, even though the migrator never writes there). The directories
+ * are the validator's own list (src/verify KNOWN_DIRS), so secrets/ is seeded
+ * too: an import renames around an existing secret key (qfg-mol-hle PR 5, D3).
  */
 export const collectExistingWorkspaceKeys = (dir: string): string[] => {
-  const prefixes = ['feature-flags', 'configs', 'segments', 'schemas', 'schemas-protected', 'log-levels']
   const out: string[] = []
-  for (const prefix of prefixes) {
+  for (const prefix of KNOWN_DIRS) {
     const typeDir = path.join(dir, prefix)
     if (!fs.existsSync(typeDir)) continue
     for (const entry of fs.readdirSync(typeDir)) {

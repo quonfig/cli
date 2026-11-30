@@ -22,13 +22,18 @@ export default class List extends APICommand {
 
   All types are returned by default. If you pass one or more type flags (e.g. --configs), only those types will be returned`
 
-  static examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --feature-flags']
+  static examples = [
+    '<%= config.bin %> <%= command.id %>',
+    '<%= config.bin %> <%= command.id %> --feature-flags',
+    '<%= config.bin %> <%= command.id %> --secrets',
+  ]
 
   static flags = {
     configs: Flags.boolean({default: false, description: 'include configs'}),
     'feature-flags': Flags.boolean({default: false, description: 'include flags'}),
     'log-levels': Flags.boolean({default: false, description: 'include log levels'}),
     schemas: Flags.boolean({default: false, description: 'include schemas'}),
+    secrets: Flags.boolean({default: false, description: 'include secrets (never their values)'}),
     segments: Flags.boolean({default: false, description: 'include segments'}),
   }
 
@@ -65,6 +70,10 @@ export default class List extends APICommand {
 
     if (flags.segments) {
       selectedTypes.push('segment')
+    }
+
+    if (flags.secrets) {
+      selectedTypes.push('secret')
     }
 
     if (selectedTypes.length > 0) {

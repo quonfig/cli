@@ -3,6 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
+import {NodeTypeScriptGenerator} from '../../src/codegen/code-generators/node-typescript-generator.js'
 import {LocalConfigReader} from '../../src/codegen/local-config-reader.js'
 
 const FIXTURE_DIR = path.join(process.cwd(), 'test/fixtures/workspace')
@@ -215,6 +216,35 @@ describe('LocalConfigReader', () => {
         expect.fail('Should have thrown an error')
       } catch (error) {
         expect((error as Error).message).to.include('does not look like a Quonfig workspace')
+      }
+    })
+  })
+
+  // qfg-mol-hle PR 5 (D7): secrets are not in typed clients. A secrets/ doc
+  // (here a copy of the fixture's string config, retyped as a secret) never
+  // reaches the reader's output or the generated code.
+  describe('secrets (qfg-mol-hle PR 5, D7)', () => {
+    it('a secrets/ doc never reaches generated output', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qfg-codegen-secrets-'))
+      try {
+        fs.cpSync(FIXTURE_DIR, dir, {recursive: true})
+        const source = JSON.parse(fs.readFileSync(path.join(dir, 'configs', 'my.string-config.json'), 'utf8'))
+        fs.mkdirSync(path.join(dir, 'secrets'))
+        fs.writeFileSync(
+          path.join(dir, 'secrets', 'my.secret-token.json'),
+          JSON.stringify({...source, key: 'my.secret-token', type: 'secret'}),
+        )
+
+        const configFile = await new LocalConfigReader(dir).read()
+        expect(configFile.configs.map((c) => c.key)).to.not.include('my.secret-token')
+        expect(configFile.configs.map((c) => c.key)).to.include('my.string-config')
+
+        const generator = new NodeTypeScriptGenerator({configFile, log() {}})
+        const generated = generator.generate() + generator.declarationGenerate()
+        expect(generated).to.contain('string-config')
+        expect(generated).to.not.match(/secret-token|secretToken|SecretToken/)
+      } finally {
+        fs.rmSync(dir, {force: true, recursive: true})
       }
     })
   })
