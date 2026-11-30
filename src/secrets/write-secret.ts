@@ -1,12 +1,12 @@
 /**
  * The secrets writer: commit one `secrets/<key>.json` change through
  * app-quonfig's existing `configs.push` route, locked to the snapshot it was
- * built from. Bead qfg-mol-hle, plan section 0 and Q1. Today every write is
- * exactly the one file its commit message names (create, set or delete of
- * one secret); a `quonfig.json` write is refused on purpose. The keyset
- * commands of qfg-mol-5l7 and `qfg secret migrate` will add their own message
- * kinds, and with them multi-file and `quonfig.json` writes (the preflight
- * below already validates those against the new `quonfig.json`).
+ * built from. Bead qfg-mol-hle, plan section 0 and Q1. Every write is
+ * exactly the files its commit message names: one secret (create, set or
+ * delete), the `qfg secret migrate` batches, or `quonfig.json` gaining one
+ * keyset (`qfg secret create-keyset`, bead qfg-mol-5l7.1). A `quonfig.json`
+ * write under any other message is refused. The preflight below validates
+ * every `quonfig.json` change against the push hook's rules.
  *
  * Transport: the bare-path transport of `qfg push` (`callConfigsPush`), not
  * `runPush` and not `qfg migrate --push`'s clone-and-stack engine. The write
@@ -47,7 +47,14 @@ import {isDeepStrictEqual} from 'node:util'
 
 import type {ConfigPushInput, ConfigPushResult, PushDenial, ServerFileDelta} from '../push/run-push.js'
 
-import {KEYSET_NAME_RE, FINGERPRINT_RE} from './qf1.js'
+import {
+  KEYSET_NAME_RE,
+  FINGERPRINT_RE,
+  PUBLIC_KEY_PREFIX,
+  fingerprint,
+  parsePublicKeyEntry,
+  shownKeysetName,
+} from './qf1.js'
 import {SecretDocumentError, assertWritableSecretDocument, secretPath} from './secret-doc.js'
 import {SnapshotPathError, type WorkspaceSnapshot} from './workspace-snapshot.js'
 import {validateFileMap} from '../verify/validate.js'
@@ -78,7 +85,14 @@ type SingleIssued = {
  */
 type BatchIssued = {files: ReadonlySet<string>; text: string; verb: 'cleanup' | 'migrate'}
 
-type IssuedMessage = BatchIssued | SingleIssued
+/**
+ * `qfg secret create-keyset` (bead qfg-mol-5l7.1): `quonfig.json` gains
+ * `secrets.keysets.<keyset>` = `{publicKeys: [publicKey]}` and nothing else
+ * changes. Only the PUBLIC entry is held; the text names its fingerprint.
+ */
+type KeysetIssued = {keyset: string; publicKey: string; text: string; verb: 'create-keyset'}
+
+type IssuedMessage = BatchIssued | KeysetIssued | SingleIssued
 
 const ISSUED_MESSAGES = new WeakMap<object, IssuedMessage>()
 
@@ -238,6 +252,40 @@ function checkedPath(fn: () => string): string {
   }
 }
 
+export type KeysetCommitParts = {keyset: string; publicKey: string; verb: 'create-keyset'}
+
+/**
+ * `qfg: secret create-keyset <KEYSET> with key <fingerprint>` (bead
+ * qfg-mol-5l7.1). The keyset must pass spec 2 and the key must be a valid
+ * PUBLIC key entry (spec 6.1), so a private key cannot be carried in; the
+ * text names only the keyset and the public key's fingerprint.
+ */
+export function keysetCommitMessage(parts: KeysetCommitParts): SecretCommitMessage {
+  if (typeof parts !== 'object' || parts === null) bad('no parts')
+  const p = parts as Record<string, unknown>
+  const verb = p.verb
+  const keyset = p.keyset
+  const publicKey = p.publicKey
+  if (verb !== 'create-keyset') bad('unknown verb')
+  if (typeof keyset !== 'string' || !KEYSET_NAME_RE.test(keyset)) bad('invalid keyset name')
+  // Never echo the value: it may be a private key passed by mistake.
+  if (typeof publicKey !== 'string' || !publicKey.startsWith(PUBLIC_KEY_PREFIX)) {
+    bad('the key is not a public key entry')
+  }
+
+  let fp: string
+  try {
+    fp = fingerprint(parsePublicKeyEntry(publicKey))
+  } catch {
+    bad('the key is not a public key entry')
+  }
+
+  const issued: KeysetIssued = {keyset, publicKey, text: `qfg: secret create-keyset ${keyset} with key ${fp}`, verb}
+  const message = Object.freeze({text: issued.text})
+  ISSUED_MESSAGES.set(message, issued)
+  return message
+}
+
 /** Turn the caller's changes into server deltas, with kind and beforeJson taken from the snapshot. */
 function toDeltas(
   files: unknown,
@@ -353,6 +401,7 @@ const describe = (why: string): never => invalid(`the commit message does not de
  */
 function checkMessageMatches(message: IssuedMessage, deltas: ServerFileDelta[]): void {
   if ('files' in message) return checkBatchMatches(message, deltas)
+  if (message.verb === 'create-keyset') return checkKeysetMatches(message, deltas)
   const issued: SingleIssued = message
   const file = secretPath(issued.key)
   if (deltas.length !== 1 || deltas[0].path !== file) {
@@ -394,6 +443,46 @@ function checkBatchMatches(issued: BatchIssued, deltas: ServerFileDelta[]): void
   for (const d of deltas) {
     if (d.kind !== kind) describe(`it says ${kind} ${d.path}, which the write changes as ${d.kind}`)
   }
+}
+
+const plainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * A create-keyset write modifies `quonfig.json` only by adding
+ * `secrets.keysets.<keyset>` = `{publicKeys: [publicKey]}`, a keyset the
+ * snapshot does not have. Everything else in the file is unchanged (member
+ * order and whitespace aside).
+ */
+function checkKeysetMatches(issued: KeysetIssued, deltas: ServerFileDelta[]): void {
+  if (deltas.length !== 1 || deltas[0].path !== QUONFIG_JSON || deltas[0].kind !== 'modify') {
+    describe(`it says create-keyset; the write changes ${deltas.map((d) => `${d.path} (${d.kind})`).join(', ')}`)
+  }
+
+  const before = JSON.parse(deltas[0].beforeJson!) as Record<string, unknown>
+  const after = JSON.parse(deltas[0].afterJson!) as Record<string, unknown>
+  const keysetsOf = (doc: Record<string, unknown>) =>
+    plainObject(doc.secrets) && plainObject(doc.secrets.keysets) ? doc.secrets.keysets : undefined
+  if (Object.hasOwn(keysetsOf(before) ?? {}, issued.keyset)) {
+    invalid(`${shownKeysetName(issued.keyset)} already exists in quonfig.json; nothing was written`)
+  }
+
+  const added = keysetsOf(after)?.[issued.keyset]
+  if (!isDeepStrictEqual(added, {publicKeys: [issued.publicKey]})) {
+    describe(`quonfig.json does not add ${shownKeysetName(issued.keyset)} with exactly its one public key`)
+  }
+
+  // Take the new keyset out again (and the containers it created): what is left must be the old file.
+  const rest = structuredClone(after) as {secrets: {keysets: Record<string, unknown>}}
+  delete rest.secrets.keysets[issued.keyset]
+  if (keysetsOf(before) === undefined && Object.keys(rest.secrets.keysets).length === 0) {
+    delete (rest.secrets as Record<string, unknown>).keysets
+    if (!Object.hasOwn(before, 'secrets') && Object.keys(rest.secrets).length === 0) {
+      delete (rest as Record<string, unknown>).secrets
+    }
+  }
+
+  if (!isDeepStrictEqual(rest, before)) describe('it changes quonfig.json outside the new keyset')
 }
 
 /**
@@ -442,8 +531,16 @@ function scrub(text: string): string {
 }
 
 /** What to say when the client cannot know whether the server applied the write. */
-const unknownResult = (key: string | undefined) =>
-  `the result is unknown: the write may or may not have been applied; check with \`${key === undefined ? 'qfg secret migrate' : `qfg info ${key}`}\` (or the app) before retrying`
+const unknownResult = (check: string) =>
+  `the result is unknown: the write may or may not have been applied; check with \`${check}\` (or the app) before retrying`
+
+/** The command that shows whether a write of this kind landed. */
+const checkCommand = (issued: IssuedMessage): string =>
+  'key' in issued
+    ? `qfg info ${issued.key}`
+    : issued.verb === 'create-keyset'
+      ? 'qfg secret status'
+      : 'qfg secret migrate'
 
 /**
  * callConfigsPush throws for outcomes it does not map; turn each into a
@@ -452,7 +549,7 @@ const unknownResult = (key: string | undefined) =>
  * "nothing was written"; a 2xx without a commit, a lost connection and any
  * other status leave the result unknown.
  */
-function transportError(error: unknown, key: string | undefined): SecretWriteError {
+function transportError(error: unknown, check: string): SecretWriteError {
   const raw = error instanceof Error ? error.message : String(error)
   const text = scrub(raw)
   if (error instanceof Error && error.name === 'PushNotSentError') {
@@ -460,13 +557,13 @@ function transportError(error: unknown, key: string | undefined): SecretWriteErr
   }
 
   if (error instanceof Error && error.name === 'TimeoutError') {
-    return new SecretWriteError('unknown_result', `the server did not answer in time: ${unknownResult(key)}`)
+    return new SecretWriteError('unknown_result', `the server did not answer in time: ${unknownResult(check)}`)
   }
 
   if (/returned (HTTP )?2\d\d but no commitSha/.test(raw)) {
     return new SecretWriteError(
       'unknown_result',
-      `the server answered ${/returned (?:HTTP )?(2\d\d)/.exec(raw)![1]} but returned no commit: ${unknownResult(key)}`,
+      `the server answered ${/returned (?:HTTP )?(2\d\d)/.exec(raw)![1]} but returned no commit: ${unknownResult(check)}`,
     )
   }
 
@@ -474,7 +571,7 @@ function transportError(error: unknown, key: string | undefined): SecretWriteErr
   if (Number.isNaN(status)) {
     return new SecretWriteError(
       'unknown_result',
-      `the connection to the server failed (${text}): ${unknownResult(key)}`,
+      `the connection to the server failed (${text}): ${unknownResult(check)}`,
     )
   }
 
@@ -486,7 +583,7 @@ function transportError(error: unknown, key: string | undefined): SecretWriteErr
   if (status === 422) return new SecretWriteError('hook_rejected', `the workspace hook rejected the write: ${text}`)
   return new SecretWriteError(
     status >= 500 ? 'server_error' : 'unknown_result',
-    `the server answered HTTP ${status}: ${unknownResult(key)} (${text})`,
+    `the server answered HTTP ${status}: ${unknownResult(check)} (${text})`,
   )
 }
 
@@ -531,7 +628,7 @@ export async function pushWorkspaceFiles(
       input.orgSlug,
     )
   } catch (error) {
-    throw transportError(error, 'key' in issued ? issued.key : undefined)
+    throw transportError(error, checkCommand(issued))
   }
 
   switch (result.kind) {

@@ -357,7 +357,7 @@ describe('pushWorkspaceFiles (qfg-mol-hle)', function () {
     ])
   })
 
-  it('a quonfig.json write is refused today: no message kind describes it (keyset commands come later)', async () => {
+  it('a quonfig.json write is refused under a secret message: only keysetCommitMessage describes one', async () => {
     stub(200, {json: {commitSha: 'c'.repeat(40)}})
     const m = JSON.parse(MANIFEST)
     delete m.secrets.keysets.QUONFIG_KEYSET_PROD
