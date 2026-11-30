@@ -89,6 +89,9 @@
     "topics": {
       "cr": {
         "description": "Review, merge, and close change requests (proposed config changes waiting to go live)."
+      },
+      "secret": {
+        "description": "Manage qf1 secrets (secrets/ encrypted to keysets from quonfig.json)."
       }
     },
     "hooks": {

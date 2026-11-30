@@ -1800,33 +1800,60 @@ function reportCycles(
 
 /** decryptWith targets of every confidential value in a config's rules and variants. */
 function collectDecryptWithReferences(raw: unknown): string[] {
-  const refs: string[] = []
+  return decryptWithSites(raw)
+    .filter((site) => site.confidential)
+    .map((site) => site.decryptWith)
+}
+
+/** One value carrying a string `decryptWith`, and where it sits. */
+export type DecryptWithSite = {
+  confidential: boolean
+  decryptWith: string
+  /** `rule`: directly a rule value; `weighted`: inside weighted values; `variant`: a variant value. */
+  kind: 'rule' | 'variant' | 'weighted'
+  /** For example `production rule 1`, `default rule 0 weighted value 2`, `variant 0`. */
+  where: string
+}
+
+/**
+ * Every value with a string `decryptWith` in a config's rules (weighted
+ * values included) and variants: the places collectDecryptWithReferences
+ * scans, so `qfg secret migrate` sees exactly what the cycle check sees.
+ */
+export function decryptWithSites(raw: unknown): DecryptWithSite[] {
+  const sites: DecryptWithSite[] = []
   const doc = (raw ?? {}) as {
     default?: {rules?: unknown[]}
-    environments?: Array<{rules?: unknown[]}>
+    environments?: Array<{id?: unknown; rules?: unknown[]}>
     variants?: Array<{value?: unknown}>
   }
 
-  function scanValue(value: unknown): void {
+  function scanValue(value: unknown, where: string, kind: DecryptWithSite['kind']): void {
     if (!value || typeof value !== 'object') return
     const v = value as {confidential?: unknown; decryptWith?: unknown; type?: unknown; value?: unknown}
     if (v.type === 'weighted_values') {
       const wv = v.value as {weightedValues?: Array<{value?: unknown}>} | undefined
-      for (const entry of wv?.weightedValues ?? []) scanValue(entry?.value)
+      let i = 0
+      for (const entry of wv?.weightedValues ?? [])
+        scanValue(entry?.value, `${where} weighted value ${i++}`, 'weighted')
       return
     }
 
-    if (v.confidential === true && typeof v.decryptWith === 'string') refs.push(v.decryptWith)
+    if (typeof v.decryptWith === 'string') {
+      sites.push({confidential: v.confidential === true, decryptWith: v.decryptWith, kind, where})
+    }
   }
 
-  function scanRules(rules: unknown[] | undefined): void {
-    for (const rule of rules ?? []) scanValue((rule as {value?: unknown})?.value)
+  function scanRules(rules: unknown[] | undefined, scope: string): void {
+    let i = 0
+    for (const rule of rules ?? []) scanValue((rule as {value?: unknown})?.value, `${scope} rule ${i++}`, 'rule')
   }
 
-  scanRules(doc.default?.rules)
-  for (const env of doc.environments ?? []) scanRules(env?.rules)
-  for (const variant of doc.variants ?? []) scanValue(variant?.value)
-  return refs
+  scanRules(doc.default?.rules, 'default')
+  for (const env of doc.environments ?? []) scanRules(env?.rules, String(env?.id))
+  let i = 0
+  for (const variant of doc.variants ?? []) scanValue(variant?.value, `variant ${i++}`, 'variant')
+  return sites
 }
 
 function typeToDir(type: string): string {

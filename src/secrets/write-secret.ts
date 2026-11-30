@@ -63,7 +63,7 @@ export type WorkspaceFileChange = {afterJson: string; path: string} | {delete: t
 export type SecretCommitMessage = {readonly text: string}
 
 /** What each issued message describes, so the writer can check it against the files written. */
-type IssuedMessage = {
+type SingleIssued = {
   fingerprint?: string
   key: string
   keyset?: string
@@ -71,6 +71,14 @@ type IssuedMessage = {
   text: string
   verb: 'create' | 'delete' | 'set'
 }
+
+/**
+ * `qfg secret migrate` (bead qfg-8seuf.6): `migrate` adds exactly these
+ * `secrets/` files; `cleanup` deletes exactly these `configs/` files.
+ */
+type BatchIssued = {files: ReadonlySet<string>; text: string; verb: 'cleanup' | 'migrate'}
+
+type IssuedMessage = BatchIssued | SingleIssued
 
 const ISSUED_MESSAGES = new WeakMap<object, IssuedMessage>()
 
@@ -175,8 +183,67 @@ export function secretCommitMessage(parts: CommitParts): SecretCommitMessage {
   return message
 }
 
+const CONFIG_FILE_RE = /^configs\/([^/\\]+)\.json$/
+
+export type MigrateCommitParts = {keys: string[]; verb: 'migrate'} | {paths: string[]; verb: 'cleanup'}
+
+/**
+ * The commit messages of `qfg secret migrate` (bead qfg-8seuf.6): `qfg: secret
+ * migrate: add secrets/ copies of N old-format secrets` (exactly
+ * `secrets/<key>.json` for each key, each added) and `qfg: secret migrate
+ * --cleanup: delete N old-format configs/ files` (exactly these
+ * `configs/<key>.json` paths, each deleted). Keys follow the push hook's key
+ * rules; nothing else can be carried in.
+ */
+export function migrateCommitMessage(parts: MigrateCommitParts): SecretCommitMessage {
+  if (typeof parts !== 'object' || parts === null) bad('no parts')
+  const p = parts as Record<string, unknown>
+  const verb = p.verb
+  if (verb !== 'migrate' && verb !== 'cleanup') bad('unknown verb')
+  const list = verb === 'migrate' ? p.keys : p.paths
+  if (!Array.isArray(list) || list.length === 0) bad('nothing to name')
+  const files = new Set<string>()
+  for (const item of [...list] as unknown[]) {
+    if (typeof item !== 'string') bad('not a key')
+    let file: string
+    if (verb === 'migrate') {
+      file = checkedPath(() => secretPath(item))
+    } else {
+      const match = CONFIG_FILE_RE.exec(item)
+      if (!match) bad('cleanup names configs/<key>.json files only')
+      checkedPath(() => secretPath(match[1]))
+      file = item
+    }
+
+    if (files.has(file)) bad(`${file} is named twice`)
+    files.add(file)
+  }
+
+  const text =
+    verb === 'migrate'
+      ? `qfg: secret migrate: add secrets/ copies of ${files.size} old-format secret${files.size === 1 ? '' : 's'}`
+      : `qfg: secret migrate --cleanup: delete ${files.size} old-format configs/ file${files.size === 1 ? '' : 's'}`
+  const issued: BatchIssued = {files, text, verb: verb as 'cleanup' | 'migrate'}
+  const message = Object.freeze({text})
+  ISSUED_MESSAGES.set(message, issued)
+  return message
+}
+
+function checkedPath(fn: () => string): string {
+  try {
+    return fn()
+  } catch (error) {
+    if (!(error instanceof SecretDocumentError)) throw error
+    return bad('not a valid key')
+  }
+}
+
 /** Turn the caller's changes into server deltas, with kind and beforeJson taken from the snapshot. */
-function toDeltas(files: unknown, snapshot: PushWorkspaceFilesInput['snapshot']): ServerFileDelta[] {
+function toDeltas(
+  files: unknown,
+  snapshot: PushWorkspaceFilesInput['snapshot'],
+  issued: IssuedMessage,
+): ServerFileDelta[] {
   if (!Array.isArray(files) || files.length === 0) invalid('nothing to write')
   const seen = new Set<string>()
   return [...files].map((raw: WorkspaceFileChange) => {
@@ -189,6 +256,14 @@ function toDeltas(files: unknown, snapshot: PushWorkspaceFilesInput['snapshot'])
     if (typeof filePath !== 'string') invalid('a file change has no path')
     if (seen.has(filePath)) invalid(`${filePath} is listed twice`)
     seen.add(filePath)
+    // `qfg secret migrate --cleanup` deletes old configs/ copies, and only that.
+    if (issued.verb === 'cleanup') {
+      if (!CONFIG_FILE_RE.test(filePath) || !change.delete) invalid('cleanup only deletes configs/<key>.json files')
+      const before = snapshot.readFile(filePath)
+      if (before === undefined) invalid(`cannot delete ${filePath}: the workspace does not have it`)
+      return {beforeJson: before, kind: 'delete', path: filePath}
+    }
+
     const match = SECRET_FILE_RE.exec(filePath)
     if (filePath !== QUONFIG_JSON) {
       if (!match) invalid(`${JSON.stringify(filePath)} is not secrets/<key>.json or quonfig.json`)
@@ -276,7 +351,9 @@ const describe = (why: string): never => invalid(`the commit message does not de
  * matching kind; a create or set must carry a value on the message's keyset
  * and key fingerprint in the message's scope; a modify must change the file.
  */
-function checkMessageMatches(issued: IssuedMessage, deltas: ServerFileDelta[]): void {
+function checkMessageMatches(message: IssuedMessage, deltas: ServerFileDelta[]): void {
+  if ('files' in message) return checkBatchMatches(message, deltas)
+  const issued: SingleIssued = message
   const file = secretPath(issued.key)
   if (deltas.length !== 1 || deltas[0].path !== file) {
     describe(`it says ${issued.verb} ${file}; the write changes ${deltas.map((d) => d.path).join(', ')}`)
@@ -301,6 +378,21 @@ function checkMessageMatches(issued: IssuedMessage, deltas: ServerFileDelta[]): 
   if (isDeepStrictEqual(rulesIn(before, scope) ?? null, rules ?? null)) describe(`its ${scope} rules would not change`)
   if (!isDeepStrictEqual(withoutScope(before, scope), withoutScope(after, scope))) {
     describe(`it changes ${file} outside its ${scope} rules`)
+  }
+}
+
+/** A migrate or cleanup write is exactly the files its message names, each with the message's kind. */
+function checkBatchMatches(issued: BatchIssued, deltas: ServerFileDelta[]): void {
+  const kind = issued.verb === 'migrate' ? 'add' : 'delete'
+  const written = new Set(deltas.map((d) => d.path))
+  const extra = [...written].filter((p) => !issued.files.has(p))
+  const missing = [...issued.files].filter((p) => !written.has(p))
+  if (extra.length > 0 || missing.length > 0) {
+    describe(`it names ${[...issued.files].join(', ')}; the write changes ${deltas.map((d) => d.path).join(', ')}`)
+  }
+
+  for (const d of deltas) {
+    if (d.kind !== kind) describe(`it says ${kind} ${d.path}, which the write changes as ${d.kind}`)
   }
 }
 
@@ -350,8 +442,8 @@ function scrub(text: string): string {
 }
 
 /** What to say when the client cannot know whether the server applied the write. */
-const unknownResult = (key: string) =>
-  `the result is unknown: the write may or may not have been applied; check with \`qfg info ${key}\` (or the app) before retrying`
+const unknownResult = (key: string | undefined) =>
+  `the result is unknown: the write may or may not have been applied; check with \`${key === undefined ? 'qfg secret migrate' : `qfg info ${key}`}\` (or the app) before retrying`
 
 /**
  * callConfigsPush throws for outcomes it does not map; turn each into a
@@ -360,7 +452,7 @@ const unknownResult = (key: string) =>
  * "nothing was written"; a 2xx without a commit, a lost connection and any
  * other status leave the result unknown.
  */
-function transportError(error: unknown, key: string): SecretWriteError {
+function transportError(error: unknown, key: string | undefined): SecretWriteError {
   const raw = error instanceof Error ? error.message : String(error)
   const text = scrub(raw)
   if (error instanceof Error && error.name === 'PushNotSentError') {
@@ -418,7 +510,7 @@ export async function pushWorkspaceFiles(
 
   let deltas: ServerFileDelta[]
   try {
-    deltas = toDeltas(files, input.snapshot)
+    deltas = toDeltas(files, input.snapshot, issued)
     checkMessageMatches(issued, deltas)
     preflight(input, deltas)
   } catch (error) {
@@ -439,7 +531,7 @@ export async function pushWorkspaceFiles(
       input.orgSlug,
     )
   } catch (error) {
-    throw transportError(error, issued.key)
+    throw transportError(error, 'key' in issued ? issued.key : undefined)
   }
 
   switch (result.kind) {

@@ -465,7 +465,9 @@ describe('bootstrap: rebase onto origin and push (no force)', function () {
   })
 })
 
-describe('bootstrap: a workspace is fresh only when it holds no documents', () => {
+describe('bootstrap: a workspace is fresh only when it holds no documents', function () {
+  // Real git repos per test: slow on Windows runners (the 10 s default flaked on windows-latest).
+  this.timeout(30_000)
   let root: string
 
   beforeEach(() => {
