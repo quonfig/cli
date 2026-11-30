@@ -72,6 +72,15 @@ const listedSecret =
     qf1Writes.state.listed = [{key: 'db.password', type: 'secret', valueType: 'string'}]
   }
 
+/** One stored secret document for the delete rows, so its ciphertext is known. */
+const STORED_DOC = qf1Writes.storedSecret('db.password')
+const STORED_CIPHERTEXT = /qf1:[^"]+/.exec(STORED_DOC)![0]
+const STORED_PLAINTEXT = 'FAKE_OLD_STORED_VALUE_0001'
+const listedStored =
+  (extra: Record<string, string> = {}) =>
+  () =>
+    listedSecret({'secrets/db.password.json': STORED_DOC, ...extra})()
+
 const pushReply = (status: number, body: unknown) => () => {
   ws()()
   qf1Writes.state.push = {body, status}
@@ -217,6 +226,44 @@ const QF1_ROWS: Row[] = [
     sentinels: [q(20 + i)],
     setup: pushReply(status, body),
   })),
+  // qfg-mol-hle PR 6 sweep: every other command that touches a secret.
+  {
+    argv: ['delete', 'db.password', '--yes'],
+    ciphertext: STORED_CIPHERTEXT,
+    label: 'delete a secret',
+    sentinels: [STORED_PLAINTEXT],
+    setup: listedStored(),
+  },
+  {
+    argv: ['delete', 'db.password', '--yes'],
+    ciphertext: STORED_CIPHERTEXT,
+    label: 'delete a secret with a configs/ twin',
+    sentinels: [STORED_PLAINTEXT],
+    setup: listedStored({'configs/db.password.json': JSON.stringify(qf1Writes.oldFormatConfig('db.password'))}),
+  },
+  {
+    argv: ['delete', 'db.password', '--propose'],
+    ciphertext: STORED_CIPHERTEXT,
+    fails: true,
+    label: 'delete --propose refused on a secret',
+    sentinels: [STORED_PLAINTEXT],
+    setup: listedStored(),
+  },
+  {
+    argv: ['list', '--secrets'],
+    ciphertext: STORED_CIPHERTEXT,
+    label: 'list --secrets',
+    sentinels: [STORED_PLAINTEXT],
+    setup: listedStored(),
+  },
+  {
+    argv: ['set-rollout', 'db.password', '--environment=production', '--true-percent=25', '--confirm'],
+    ciphertext: STORED_CIPHERTEXT,
+    fails: true,
+    label: 'set-rollout refused on a secret',
+    sentinels: [STORED_PLAINTEXT],
+    setup: listedStored(),
+  },
 ]
 
 /** qf1 reads (qfg-mol-hle PR 4): neither the plaintext nor the ciphertext is ever printed. */
@@ -254,6 +301,20 @@ const QF1_READ_ROWS: Row[] = [
   },
 ]
 
+/** qfg run with QUONFIG_BACKEND_SDK_KEY (Mode A): api-delivery serves the secret entry. */
+const QF1_MODE_A_ROWS: Row[] = [
+  {
+    argv: ['run', '--env=DB=db.password', '--', process.execPath, '-e', ''],
+    ciphertext: qf1Reads.SECRET,
+    fails: true,
+    label: 'run (Mode A) on a qf1 secret (the child prints nothing)',
+    sentinels: [qf1Reads.PLAINTEXT],
+    setup() {
+      qf1Reads.state.delivered = [qf1Reads.deliveredSecret('db.password')]
+    },
+  },
+]
+
 const GROUPS: Array<{
   after?: () => void
   env: Record<string, string | undefined>
@@ -278,6 +339,18 @@ const GROUPS: Array<{
     env: {[qf1Reads.KEYSET]: undefined},
     name: 'qf1 reads, key not held',
     rows: QF1_READ_ROWS,
+    server: qf1Reads.server,
+  },
+  {
+    env: {[qf1Reads.KEYSET]: qf1Reads.key.privateEntry, QUONFIG_BACKEND_SDK_KEY: 'qf_sk_fake_matrix_123-456'},
+    name: 'qf1 reads (Mode A), key held',
+    rows: QF1_MODE_A_ROWS,
+    server: qf1Reads.server,
+  },
+  {
+    env: {[qf1Reads.KEYSET]: undefined, QUONFIG_BACKEND_SDK_KEY: 'qf_sk_fake_matrix_123-456'},
+    name: 'qf1 reads (Mode A), key not held',
+    rows: QF1_MODE_A_ROWS,
     server: qf1Reads.server,
   },
   {
@@ -440,7 +513,7 @@ describe('secret leak matrix (qfg-r3a47)', () => {
               expect(sent, 'no request carries a private key entry').to.not.match(/qf1-priv-/)
               expect(sent, 'nothing writes decryptWith').to.not.match(/"decryptWith":"quonfig/)
               expect(qf1Writes.legacyWrites(), 'no per-family write route is used for a secret').to.deep.equal([])
-              for (const push of qf1Writes.pushes()) expect(push.message).to.match(/^qfg: (create|set) secret /)
+              for (const push of qf1Writes.pushes()) expect(push.message).to.match(/^qfg: (create|set|delete) secret /)
             }
 
             if (row.ciphertext && mode.label !== '--verbose') {

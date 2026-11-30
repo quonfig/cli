@@ -7,9 +7,10 @@
  */
 import {expect} from 'chai'
 
-import {chooseKeyset} from '../../src/secrets/choose-keyset.js'
-import {Qf1Error, decrypt, encrypt} from '../../src/secrets/qf1.js'
+import {chooseKeyset, movedKeysetNotice} from '../../src/secrets/choose-keyset.js'
+import {Qf1Error, decrypt, encrypt, shownKeysetName} from '../../src/secrets/qf1.js'
 import {qf1Summary, readQf1} from '../../src/secrets/read-secret.js'
+import {encryptedPhrase} from '../../src/secrets/secret-command.js'
 import {redactedDisplay} from '../../src/util/redact.js'
 import {testKey} from './plumbing-fixtures.js'
 
@@ -107,6 +108,58 @@ describe('keyset names in error texts (qfg-mol-hle #121 item 2)', () => {
         ok: true,
         plaintext: 'FAKE_LONG_NAME_value_1',
       })
+    })
+  })
+
+  // Writer texts (qfg-mol-hle PR 6; the #121 validator's surviving mutants N2, N13, N14, N18).
+  describe('writer texts', () => {
+    const keysets = [
+      {
+        fingerprints: [key.fingerprint],
+        name: 'QUONFIG_KEYSET',
+        writeKey: {entry: key.publicEntry, fingerprint: key.fingerprint, ok: true as const},
+      },
+    ]
+
+    it('N2: an invalid name is shown by its length only', async () => {
+      expect(shownKeysetName('HOME')).to.equal('a keyset name of 4 characters')
+      const error = await chooseKeyset({inherited: 'HOME', interactive: false, keysets} as never).catch(
+        (error_: Error) => error_,
+      )
+      expect((error as Error).message).to.equal(
+        'the current value is on a keyset name of 4 characters, which quonfig.json no longer declares; pass --keyset',
+      )
+    })
+
+    it('N13: an unknown --keyset is cut', async () => {
+      const error = await chooseKeyset({flagKeyset: LONG, interactive: false, keysets} as never).catch(
+        (error_: Error) => error_,
+      )
+      expect((error as Error).message).to.equal(`${SHOWN} is not a keyset in this workspace; declared: QUONFIG_KEYSET`)
+    })
+
+    it('N14: the encrypted phrase of a write is cut', () => {
+      const phrase = encryptedPhrase({
+        choice: {fingerprint: key.fingerprint, keyset: LONG},
+        redacted: {encrypted: true, fingerprint: '*****abcde', redacted: true},
+      } as never)
+      expect(phrase).to.include(` on ${SHOWN} (key ${key.fingerprint})`)
+      expect(phrase).to.not.include(LONG)
+    })
+
+    it('N18: a stale inherited keyset is cut', async () => {
+      const error = await chooseKeyset({inherited: LONG, interactive: false, keysets} as never).catch(
+        (error_: Error) => error_,
+      )
+      expect((error as Error).message).to.equal(
+        `the current value is on ${SHOWN}, which quonfig.json no longer declares; pass --keyset`,
+      )
+    })
+
+    it('the keyset move notice is cut (done with #120; checked here)', () => {
+      expect(movedKeysetNotice('k', 'production', LONG, 'QUONFIG_KEYSET')).to.equal(
+        `Moving k (production) from ${SHOWN} to QUONFIG_KEYSET: runtimes that hold only ${SHOWN} will fail to read it.`,
+      )
     })
   })
 })

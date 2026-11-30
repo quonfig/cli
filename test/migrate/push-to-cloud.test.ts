@@ -123,7 +123,10 @@ function emptyReport(source = 'fake'): Parameters<typeof pushMigrationToCloud>[0
   }
 }
 
-describe('pushMigrationToCloud', () => {
+describe('pushMigrationToCloud', function () {
+  // Several real clones and pushes per test: slow on Windows runners (a 10 s
+  // default timeout flaked on windows-latest / Node 20.9.0).
+  this.timeout(60_000)
   let root: string
 
   beforeEach(() => {

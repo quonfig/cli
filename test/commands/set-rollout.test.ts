@@ -63,7 +63,7 @@ describe('set-rollout', () => {
   describe('written rule shape', () => {
     before(() => {
       setupTestAuth()
-      server.listen()
+      server.listen({onUnhandledRequest: 'error'})
     })
     afterEach(() => {
       server.resetHandlers()
@@ -101,7 +101,7 @@ describe('set-rollout', () => {
   describe('surgical targeting', () => {
     before(() => {
       setupTestAuth()
-      server.listen()
+      server.listen({onUnhandledRequest: 'error'})
     })
     afterEach(() => {
       server.resetHandlers()
@@ -179,7 +179,7 @@ describe('set-rollout', () => {
   describe('hash-by carry-forward', () => {
     before(() => {
       setupTestAuth()
-      server.listen()
+      server.listen({onUnhandledRequest: 'error'})
     })
     afterEach(() => {
       server.resetHandlers()
@@ -273,7 +273,7 @@ describe('set-rollout', () => {
 
     before(() => {
       setupTestAuth()
-      server.listen()
+      server.listen({onUnhandledRequest: 'error'})
       server.events.on('request:start', onRequest)
     })
     beforeEach(() => {

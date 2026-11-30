@@ -179,6 +179,30 @@ export function quoteUntrustedName(name: string): string {
 
 const quoteName = quoteUntrustedName
 
+// ── Keyset names in error texts (cross-SDK rule) ─────────────────────────
+
+/**
+ * The spec 2 pattern exactly as the spec writes it, for messages only. The
+ * matching regex (KEYSET_NAME_RE) is lint-rewritten to `(?:_[\dA-Z]+)*`.
+ */
+export const KEYSET_NAME_PATTERN_TEXT = '^QUONFIG_KEYSET(_[A-Z0-9]+)*$'
+
+const MAX_KEYSET_NAME_SHOWN = 64
+
+/** The text for a name that fails spec 2: its length and the pattern, never the name itself. */
+export function invalidKeysetNameText(name: string): string {
+  return `keyset name (${name.length} characters) does not match ${KEYSET_NAME_PATTERN_TEXT}`
+}
+
+/**
+ * A keyset name as any message shows it: a valid name cut to 64 characters
+ * plus `...`; an invalid one is never echoed, only its length.
+ */
+export function shownKeysetName(name: string): string {
+  if (!KEYSET_NAME_RE.test(name)) return `a keyset name of ${name.length} characters`
+  return name.length > MAX_KEYSET_NAME_SHOWN ? `${name.slice(0, MAX_KEYSET_NAME_SHOWN)}...` : name
+}
+
 /**
  * Spec 3.5 steps 1-7 in the spec's order: the first failing step decides the
  * class. Does NOT test the ephemeral key for small order: a key-holding reader
@@ -201,7 +225,7 @@ export function parseQf1Structure(value: unknown): Qf1Structure {
   const [, keyset, fingerprint, payloadText] = fields
   // 3. keyset name
   if (!KEYSET_NAME_RE.test(keyset)) {
-    return fail('invalid_keyset_name', `keyset name ${quoteName(keyset)} does not match ${KEYSET_NAME_RE.source}`)
+    return fail('invalid_keyset_name', invalidKeysetNameText(keyset))
   }
 
   // 4. fingerprint
@@ -309,13 +333,13 @@ export function validateSecretsManifest(manifest: unknown, issues: ValidationIss
   for (const [name, keyset] of Object.entries(keysets)) {
     if (!KEYSET_NAME_RE.test(name)) {
       error(
-        `secrets.keysets: keyset name ${quoteName(name)} does not match ${KEYSET_NAME_RE.source}`,
+        `secrets.keysets: ${invalidKeysetNameText(name)}`,
         `Use a name like QUONFIG_KEYSET_PROD (uppercase letters, digits, single underscores)`,
       )
       continue
     }
 
-    const where = `secrets.keysets.${name}`
+    const where = `secrets.keysets.${shownKeysetName(name)}`
     if (!isPlainObject(keyset)) {
       error(`${where} must be an object with a non-empty "publicKeys" array`)
       continue
@@ -504,7 +528,7 @@ function checkQf1Value(
   const held = keysets.get(keyset)
   if (!held) {
     error(
-      `${ctx}: value is encrypted to keyset ${keyset} fingerprint ${fingerprint}, but keyset ${keyset} is not declared in quonfig.json secrets.keysets`,
+      `${ctx}: value is encrypted to keyset ${shownKeysetName(keyset)} fingerprint ${fingerprint}, but keyset ${shownKeysetName(keyset)} is not declared in quonfig.json secrets.keysets`,
       `Declare the keyset in quonfig.json, or re-encrypt the value to a declared keyset`,
     )
     return
@@ -512,7 +536,7 @@ function checkQf1Value(
 
   if (!held.has(fingerprint)) {
     error(
-      `${ctx}: value is encrypted to keyset ${keyset} fingerprint ${fingerprint}, which is not in quonfig.json secrets.keysets.${keyset}.publicKeys (listed: [${[...held].join(', ')}])`,
+      `${ctx}: value is encrypted to keyset ${shownKeysetName(keyset)} fingerprint ${fingerprint}, which is not in quonfig.json secrets.keysets.${shownKeysetName(keyset)}.publicKeys (listed: [${[...held].join(', ')}])`,
       `Pull and re-encrypt the value to the keyset's current key; a retired key cannot be written to`,
     )
   }

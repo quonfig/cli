@@ -34,35 +34,22 @@ import {
   PUBLIC_KEY_PREFIX,
   decodeBase64UrlStrict,
   fingerprintOf,
+  invalidKeysetNameText,
   parsePublicKeyEntry as parsePublicKeyEntryKeyless,
   parseQf1Structure,
+  shownKeysetName,
 } from '../verify/secrets.js'
 
-export {FINGERPRINT_RE, KEYSET_NAME_RE, PUBLIC_KEY_PREFIX} from '../verify/secrets.js'
-
-// ── Keyset names in error texts (cross-SDK rule) ─────────────────────────
-
-/**
- * The spec 2 pattern exactly as the spec writes it, for messages only. The
- * matching regex (KEYSET_NAME_RE) is lint-rewritten to `(?:_[\dA-Z]+)*`.
- */
-export const KEYSET_NAME_PATTERN_TEXT = '^QUONFIG_KEYSET(_[A-Z0-9]+)*$'
-
-const MAX_KEYSET_NAME_SHOWN = 64
-
-/** The text for a name that fails spec 2: its length and the pattern, never the name itself. */
-export function invalidKeysetNameText(name: string): string {
-  return `keyset name (${name.length} characters) does not match ${KEYSET_NAME_PATTERN_TEXT}`
-}
-
-/**
- * A keyset name as any message shows it: a valid name cut to 64 characters
- * plus `...`; an invalid one is never echoed, only its length.
- */
-export function shownKeysetName(name: string): string {
-  if (!KEYSET_NAME_RE.test(name)) return `a keyset name of ${name.length} characters`
-  return name.length > MAX_KEYSET_NAME_SHOWN ? `${name.slice(0, MAX_KEYSET_NAME_SHOWN)}...` : name
-}
+// The keyset-name text helpers live with the push hook's parser, so the hook
+// and the CLI word an invalid or long name the same way (cross-SDK rule).
+export {
+  FINGERPRINT_RE,
+  KEYSET_NAME_PATTERN_TEXT,
+  KEYSET_NAME_RE,
+  PUBLIC_KEY_PREFIX,
+  invalidKeysetNameText,
+  shownKeysetName,
+} from '../verify/secrets.js'
 
 // ── Constants (spec 5.1, 6.1) ────────────────────────────────────────────
 
@@ -340,15 +327,9 @@ export type Qf1Parsed = {
  */
 export function parseQf1(value: string): Qf1Parsed {
   const parsed = parseQf1Structure(value)
-  if (!parsed.ok) {
-    // The structure parser (shared with the push hook) quotes the name; a
-    // reader never echoes an invalid name (cross-SDK error-text rule).
-    if (parsed.errorClass === 'invalid_keyset_name') {
-      return fail('invalid_keyset_name', invalidKeysetNameText(value.split(':')[1] ?? ''))
-    }
-
-    return fail(parsed.errorClass, parsed.reason)
-  }
+  // The structure parser is shared with the push hook, so an invalid keyset
+  // name is already worded by the cross-SDK rule (its length, never the name).
+  if (!parsed.ok) return fail(parsed.errorClass, parsed.reason)
 
   const {aad, ciphertextAndTag, ephemeralPublicKey, fingerprint, keyset} = parsed
   return {aad, ciphertextAndTag, ephemeralPublicKey, fingerprint, keyset}
