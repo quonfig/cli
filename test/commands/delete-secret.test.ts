@@ -111,6 +111,10 @@ const server = setupServer(
     await record(request)
     return HttpResponse.json(state.push.body as never, {status: state.push.status})
   }),
+  http.post(`${api}/api/v1/configs/delete`, async ({request}) => {
+    await record(request)
+    return HttpResponse.json({json: {commitSha: 'e'.repeat(40)}})
+  }),
   http.post(`${api}/api/v1/:family/:action`, async ({request}) => {
     await record(request)
     return HttpResponse.json({json: {message: 'route not faked in delete-secret tests'}}, {status: 500})
@@ -339,5 +343,23 @@ describe('delete a secret (qfg-mol-hle PR 5, M2)', () => {
     })
     .it('a snapshot that cannot be opened is reported as nothing deleted', () => {
       expect(pushes()).to.deep.equal([])
+    })
+
+  // The twin note's advice: once secrets/<key>.json is gone the server lists
+  // the key as a config, so the second run deletes configs/<key>.json.
+  test
+    .stdout()
+    .stderr()
+    .do(() => {
+      state.listed = [{key: KEY, type: 'config', valueType: 'string', version: 'f'.repeat(40)}]
+      workspace({'configs/db.password.json': configDoc(KEY), 'quonfig.json': MANIFEST})
+    })
+    .command(['delete', KEY, '--yes'])
+    .it('running qfg delete again removes the configs/ twin through configs/delete', (ctx) => {
+      expect(urls()).to.include('/api/v1/configs/delete')
+      expect(pushes()).to.deep.equal([])
+      const body = state.requests.find((r) => r.url.endsWith('/api/v1/configs/delete'))?.body.json
+      expect(body).to.include({configKey: KEY, expectedCommitSha: 'f'.repeat(40)})
+      expect(ctx.stdout).to.contain(`Deleted config: ${KEY}`)
     })
 })
