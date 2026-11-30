@@ -708,6 +708,148 @@ describe('pushWorkspaceFiles (qfg-mol-hle)', function () {
     })
   })
 
+  describe('final fix round (qfg-mol-hle PR 3b, L2, L3, M29, D2)', () => {
+    const setMsg = (scope?: string, ks: 'QUONFIG_KEYSET' | 'QUONFIG_KEYSET_PROD' = 'QUONFIG_KEYSET') =>
+      secretCommitMessage({
+        fingerprint: ks === 'QUONFIG_KEYSET' ? key.fingerprint : prodKey.fingerprint,
+        key: 'db.password',
+        keyset: ks,
+        scope,
+        verb: 'set',
+      })
+    const stored = () => JSON.parse(snap.readFile('secrets/db.password.json')!)
+    const prodValue = () =>
+      secretValue(encrypt({keyset: 'QUONFIG_KEYSET_PROD', plaintext: 'p', recipient: prodKey.publicEntry}))
+    const newDefault = () =>
+      secretValue(encrypt({keyset: 'QUONFIG_KEYSET', plaintext: 'new', recipient: key.publicEntry}))
+    const send = (doc: unknown, message: ReturnType<typeof setMsg>, raw?: string) =>
+      write([{afterJson: raw ?? JSON.stringify(doc, null, 2), path: 'secrets/db.password.json'}], message)
+
+    it('L2: a set(default) message whose write only changes production is refused', async () => {
+      stub(200, {json: {commitSha: 'c'.repeat(40)}})
+      const doc = stored()
+      doc.environments = [{id: 'production', rules: [{criteria: [{operator: 'ALWAYS_TRUE'}], value: prodValue()}]}]
+      const err = await refusalOf(send(doc, setMsg()))
+      expect(err.message).to.match(/^the commit message does not describe this write: .*default/)
+      expect(calls).to.deep.equal([])
+    })
+
+    it('L2: a set(production) message whose write only changes default is refused', async () => {
+      stub(200, {json: {commitSha: 'c'.repeat(40)}})
+      const doc = stored()
+      doc.environments = [{id: 'production', rules: [{criteria: [{operator: 'ALWAYS_TRUE'}], value: prodValue()}]}]
+      // the snapshot has no production block, so the before state is: default only
+      doc.default.rules[0].value = newDefault()
+      const err = await refusalOf(send(doc, setMsg('production', 'QUONFIG_KEYSET_PROD')))
+      expect(err.message).to.match(/^the commit message does not describe this write/)
+    })
+
+    it('L2: an access-only change and a whitespace-only change under a set message are refused', async () => {
+      stub(200, {json: {commitSha: 'c'.repeat(40)}})
+      const access = stored()
+      access.access = 'protected-all-envs'
+      const a = await refusalOf(send(access, setMsg()))
+      expect(a.message).to.match(/^the commit message does not describe this write/)
+      const c = await refusalOf(send(undefined, setMsg(), `${JSON.stringify(stored())}\n`))
+      expect(c.message).to.match(/^the commit message does not describe this write/)
+      expect(calls).to.deep.equal([])
+    })
+
+    it('L2: a change inside the message scope is accepted, also a new environment block (seeded)', async () => {
+      stub(200, {json: {commitSha: 'c'.repeat(40)}})
+      const doc = stored()
+      doc.default.rules[0].value = newDefault()
+      await send(doc, setMsg())
+      const seeded = stored()
+      seeded.environments = [{id: 'staging', rules: [{criteria: [{operator: 'ALWAYS_TRUE'}], value: newDefault()}]}]
+      await send(seeded, setMsg('staging'))
+      expect(calls).to.have.length(2)
+    })
+
+    it('L3: a failure before anything is sent says nothing was sent (not "result unknown")', async () => {
+      stub(200, {json: {commitSha: 'c'.repeat(40)}})
+      const savedHome = process.env.QUONFIG_CONFIG_HOME
+      delete process.env.QUONFIG_API_KEY
+      process.env.QUONFIG_CONFIG_HOME = tmpDir('qfg-no-login-')
+      try {
+        const err = await refusalOf(write([{afterJson: secretDocText('stripe.key'), path: 'secrets/stripe.key.json'}]))
+        expect(err.code).to.equal('not_sent')
+        expect(err.message).to.match(/^nothing was sent: /)
+        expect(err.message).to.not.include('result is unknown')
+        expect(calls).to.deep.equal([])
+      } finally {
+        if (savedHome === undefined) delete process.env.QUONFIG_CONFIG_HOME
+        else process.env.QUONFIG_CONFIG_HOME = savedHome
+      }
+    })
+
+    for (const [status, body] of [
+      [201, {json: {}}],
+      [204, undefined],
+    ] as const) {
+      it(`M29: a ${status} without a commit is "answered ${status} but returned no commit"`, async () => {
+        if (body === undefined) globalThis.fetch = (async () => ({ok: true, status, text: async () => ''})) as never
+        else stub(status, body)
+        const err = await refusalOf(write([{afterJson: secretDocText('stripe.key'), path: 'secrets/stripe.key.json'}]))
+        expect(err.code).to.equal('unknown_result')
+        expect(err.message).to.match(
+          new RegExp(`^the server answered ${status} but returned no commit: the result is unknown`),
+        )
+      })
+    }
+
+    it('D2: a push that times out says the server did not answer in time, result unknown', async () => {
+      const err = await refusalOf(
+        pushWorkspaceFiles(
+          {
+            files: [{afterJson: secretDocText('stripe.key'), path: 'secrets/stripe.key.json'}],
+            message: secretCommitMessage({
+              fingerprint: key.fingerprint,
+              key: 'stripe.key',
+              keyset: 'QUONFIG_KEYSET',
+              verb: 'create',
+            }),
+            orgSlug: 'acme',
+            snapshot: snap,
+            workspaceId: WORKSPACE_ID,
+          },
+          async () => {
+            throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+          },
+        ),
+      )
+      expect(err.code).to.equal('unknown_result')
+      expect(err.message).to.match(/^the server did not answer in time: the result is unknown/)
+    })
+
+    it('D2: the writer gives configs.push a client timeout', async () => {
+      let signal: AbortSignal | undefined
+      globalThis.fetch = (async (_url: string, init: RequestInit) => {
+        signal = init.signal ?? undefined
+        return {ok: true, status: 200, text: async () => JSON.stringify({json: {commitSha: 'c'.repeat(40)}})}
+      }) as never
+      await write([{afterJson: secretDocText('stripe.key'), path: 'secrets/stripe.key.json'}])
+      expect(signal).to.be.instanceOf(AbortSignal)
+    })
+
+    it('D2: callConfigsPush gives up after its client timeout', async () => {
+      globalThis.fetch = ((_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal!.addEventListener('abort', () => reject(init.signal!.reason))
+        })) as never
+      const {callConfigsPush} = await import('../../src/push/config-push-client.js')
+      const err = await callConfigsPush(
+        {expectedSha: 'a'.repeat(40), files: [], message: 'm', workspaceId: WORKSPACE_ID},
+        'acme',
+        {timeoutMs: 50},
+      ).then(
+        () => {},
+        (error: Error) => error,
+      )
+      expect(err?.name).to.equal('TimeoutError')
+    })
+  })
+
   describe('carry-ins from the PR 2 validation (qfg-mol-hle PR 3)', () => {
     const createStripe = () =>
       secretCommitMessage({fingerprint: key.fingerprint, key: 'stripe.key', keyset: 'QUONFIG_KEYSET', verb: 'create'})

@@ -43,6 +43,8 @@
  *     length.
  * No plaintext and no private key exists anywhere on this path.
  */
+import {isDeepStrictEqual} from 'node:util'
+
 import type {ConfigPushInput, ConfigPushResult, PushDenial, ServerFileDelta} from '../push/run-push.js'
 
 import {KEYSET_NAME_RE, FINGERPRINT_RE} from './qf1.js'
@@ -88,6 +90,8 @@ export type SecretWriteErrorCode =
   | 'hook_rejected'
   | 'invalid_input'
   | 'refused'
+  /** Nothing was sent: the failure came before the request (not logged in, bad key). */
+  | 'not_sent'
   | 'server_error'
   | 'unauthorized'
   /** The client cannot know whether the server applied the write. */
@@ -244,6 +248,27 @@ function toDeltas(files: unknown, snapshot: PushWorkspaceFilesInput['snapshot'])
 
 const KIND_FOR_VERB = {create: 'add', delete: 'delete', set: 'modify'} as const
 
+type ScopedDoc = {
+  default?: {rules?: Array<{value?: {value?: unknown}}>}
+  environments?: Array<{id?: string; rules?: Array<{value?: {value?: unknown}}>}>
+  [member: string]: unknown
+}
+
+const rulesIn = (doc: ScopedDoc, scope: string) =>
+  scope === 'default' ? doc.default?.rules : doc.environments?.find((e) => e.id === scope)?.rules
+
+/** The document with one scope's rules taken out (a missing environment block and an empty one compare equal). */
+function withoutScope(doc: ScopedDoc, scope: string): unknown {
+  const copy = structuredClone(doc)
+  if (scope === 'default') {
+    if (copy.default) copy.default = {...copy.default, rules: []}
+  } else {
+    copy.environments = (copy.environments ?? []).filter((e) => e.id !== scope)
+  }
+
+  return copy
+}
+
 const describe = (why: string): never => invalid(`the commit message does not describe this write: ${why}`)
 
 /**
@@ -263,16 +288,20 @@ function checkMessageMatches(issued: IssuedMessage, deltas: ServerFileDelta[]): 
   }
 
   if (issued.verb === 'delete') return
-  if (delta.kind === 'modify' && delta.afterJson === delta.beforeJson) describe(`${file} would not change`)
-  const doc = JSON.parse(delta.afterJson!) as {
-    default?: {rules?: Array<{value?: {value?: unknown}}>}
-    environments?: Array<{id?: string; rules?: Array<{value?: {value?: unknown}}>}>
-  }
+  const after = JSON.parse(delta.afterJson!) as ScopedDoc
   const scope = issued.scope ?? 'default'
-  const rules = scope === 'default' ? doc.default?.rules : doc.environments?.find((e) => e.id === scope)?.rules
+  const rules = rulesIn(after, scope)
   const wanted = `qf1:${issued.keyset}:${issued.fingerprint}:`
   const carried = (rules ?? []).some((r) => typeof r?.value?.value === 'string' && r.value.value.startsWith(wanted))
   if (!carried) describe(`${file} has no ${scope} value on ${issued.keyset} ${issued.fingerprint}`)
+  if (delta.kind !== 'modify') return
+  // A set changes its scope and nothing else: not another scope, not
+  // `access` or any other member, and not only whitespace.
+  const before = JSON.parse(delta.beforeJson!) as ScopedDoc
+  if (isDeepStrictEqual(rulesIn(before, scope) ?? null, rules ?? null)) describe(`its ${scope} rules would not change`)
+  if (!isDeepStrictEqual(withoutScope(before, scope), withoutScope(after, scope))) {
+    describe(`it changes ${file} outside its ${scope} rules`)
+  }
 }
 
 /**
@@ -309,6 +338,9 @@ function preflight(input: PushWorkspaceFilesInput, deltas: ServerFileDelta[]): v
 
 const MAX_DENIALS_SHOWN = 20
 
+/** How long a secret write waits for configs.push before the result is called unknown. */
+const PUSH_TIMEOUT_MS = 120_000
+
 /** Server text made safe to show: no token-bearing URL, no bearer token, no qf1 value, bounded length. */
 function scrub(text: string): string {
   return redactToken(text)
@@ -331,6 +363,14 @@ const unknownResult = (key: string) =>
 function transportError(error: unknown, key: string): SecretWriteError {
   const raw = error instanceof Error ? error.message : String(error)
   const text = scrub(raw)
+  if (error instanceof Error && error.name === 'PushNotSentError') {
+    return new SecretWriteError('not_sent', `nothing was sent: ${text}`)
+  }
+
+  if (error instanceof Error && error.name === 'TimeoutError') {
+    return new SecretWriteError('unknown_result', `the server did not answer in time: ${unknownResult(key)}`)
+  }
+
   if (/returned (HTTP )?2\d\d but no commitSha/.test(raw)) {
     return new SecretWriteError(
       'unknown_result',
@@ -386,7 +426,12 @@ export async function pushWorkspaceFiles(
     throw error
   }
 
-  const send = push ?? (await import('../push/config-push-client.js')).callConfigsPush
+  let send = push
+  if (!send) {
+    const {callConfigsPush} = await import('../push/config-push-client.js')
+    send = (body, orgSlug) => callConfigsPush(body, orgSlug, {timeoutMs: PUSH_TIMEOUT_MS})
+  }
+
   let result: ConfigPushResult
   try {
     result = await send(
