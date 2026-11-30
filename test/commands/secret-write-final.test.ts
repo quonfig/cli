@@ -50,6 +50,13 @@ const listedSecret = (files: Record<string, string> = {}) => {
   state.listed = [{key: 'db.password', type: 'secret', valueType: 'string'}]
 }
 
+const IDENTITY = {
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_AUTHOR_NAME: 'mirror test',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 'mirror test',
+}
+
 const snapshotDirs = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('qfg-secret-snapshot-'))
 
 describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function () {
@@ -348,8 +355,11 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
         execFileSync('git', ['-c', 'commit.gpgsign=false', 'add', '-A'], {cwd: dir, env})
         execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'seed'], {cwd: dir, env})
         process.env.QUONFIG_DIR = dir
+        // The mirror commits in QUONFIG_DIR; CI runners have no git identity.
+        for (const [k, v] of Object.entries(IDENTITY)) process.env[k] = v
       })
       afterEach(() => {
+        for (const k of Object.keys(IDENTITY)) delete process.env[k]
         delete process.env.QUONFIG_DIR
         fs.rmSync(dir, {force: true, recursive: true})
       })
