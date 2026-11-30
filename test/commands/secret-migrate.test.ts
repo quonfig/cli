@@ -19,6 +19,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
+import SecretMigrate from '../../src/commands/secret/migrate.js'
 import {planMigration} from '../../src/secrets/migrate-plan.js'
 import {decrypt as decryptQf1} from '../../src/secrets/qf1.js'
 import {decrypt as decryptOld} from '../../src/util/encryption.js'
@@ -423,5 +424,17 @@ describe('qfg secret migrate (qfg-8seuf.6)', function () {
       .it('--cleanup takes no --plain-keyset', () => {
         expect(state.requests).to.deep.equal([])
       })
+  })
+})
+
+describe('qfg secret migrate --help (qfg-8seuf D6)', () => {
+  it('says the wire serves only secrets/ and only old datadir readers still see the configs/ copy', () => {
+    const text = SecretMigrate.description.replaceAll('\n', ' ')
+    expect(text).to.not.include('keep reading it')
+    expect(text).to.include(
+      'The configs/ copy is left as it is until --cleanup. Over the wire, api-delivery serves only the secrets/ copy, ' +
+        'so an SDK older than the minimum version gets the raw qf1: text as the value; only SDKs older than the ' +
+        'minimum version that read a local config directory (datadir) still read the configs/ copy.',
+    )
   })
 })

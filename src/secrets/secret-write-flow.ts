@@ -26,19 +26,14 @@ import type {WorkspaceSnapshot} from './workspace-snapshot.js'
 import {type SecretCommitMessage, type WorkspaceFileChange, secretCommitMessage} from './write-secret.js'
 
 /**
- * The newest released qfg that still writes old-format (decryptWith) values
- * (checked with `npm view @quonfig/cli version` and the v* tags, 2026-11-24).
- */
-export const LAST_OLD_FORMAT_WRITER = '0.13.0'
-
-/**
  * Why a key holding old-format values cannot be changed, and what to do
- * instead. One place, so the `qfg secret migrate` PR (qfg-8seuf.6) changes it once.
+ * instead: `qfg secret migrate` writes its secrets/ copy, which set-default
+ * then changes (qfg-8seuf D2).
  */
 export const oldFormatRefusal = (key: string): string =>
   `${key} holds old-format encrypted values, which this version of qfg cannot change. ` +
-  '`qfg secret migrate` (in a later release) will move them to secrets/; until then, change the value once with ' +
-  `qfg ${LAST_OLD_FORMAT_WRITER}: \`npx @quonfig/cli@${LAST_OLD_FORMAT_WRITER} set-default ${key} ...\`.`
+  'Move them to secrets/ with `qfg secret migrate` (without --apply it only shows the plan), ' +
+  `then run qfg set-default ${key} again.`
 
 /**
  * The old-format refusal when the snapshot could not be read: a secrets/

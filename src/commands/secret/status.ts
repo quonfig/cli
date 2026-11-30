@@ -1,7 +1,7 @@
 import type {JsonObj} from '../../result.js'
 
 import {APICommand} from '../../index.js'
-import {formatSecretStatus, secretStatus} from '../../secrets/keyset-status.js'
+import {formatSecretStatus, oldFormatAllCopied, secretStatus} from '../../secrets/keyset-status.js'
 import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../secrets/secret-command.js'
 
 export default class SecretStatus extends APICommand {
@@ -47,19 +47,19 @@ value, and it writes nothing.`
 
     let report: ReturnType<typeof secretStatus>
     let headSha: string
+    let oldFormatCopied: boolean
     try {
       headSha = target.snapshot.headSha
-      report = secretStatus(
-        {documents: target.snapshot.documents(), quonfigJson: target.snapshot.readFile('quonfig.json')},
-        process.env,
-      )
+      const documents = target.snapshot.documents()
+      report = secretStatus({documents, quonfigJson: target.snapshot.readFile('quonfig.json')}, process.env)
+      oldFormatCopied = oldFormatAllCopied(documents)
     } finally {
       await cleanupQuietly(this, target.snapshot)
     }
 
     const where = this.workspaceLabel ?? `workspace ${target.workspaceId}`
     const header = `Secrets in ${where} at ${headSha.slice(0, 12)}: ${report.totalValues} value${report.totalValues === 1 ? '' : 's'} in secrets/`
-    return this.ok(`${header}\n\n${formatSecretStatus(report)}`, {
+    return this.ok(`${header}\n\n${formatSecretStatus(report, {oldFormatCopied})}`, {
       headSha,
       ...report,
       workspaceId: target.workspaceId,

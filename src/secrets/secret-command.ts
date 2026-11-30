@@ -52,9 +52,15 @@ export function checkSecretPlaintext(plaintext: string): void {
   if (plaintext.includes('\uFFFD')) throw new SecretCommandError(REPLACEMENT_CHAR_REFUSAL)
 }
 
-/** Q9: a key in both configs/ (old copy) and secrets/ was updated in secrets/ only. */
+/**
+ * Q9: a key in both configs/ (old copy) and secrets/ was updated in secrets/
+ * only. Spec decision 25: the wire serves only the secrets/ copy, so only old
+ * datadir readers still see the configs/ one.
+ */
 export const twinNotice = (twin: string): string =>
-  `Note: ${twin} (old format, read by SDKs older than the minimum version) was not changed.`
+  `Note: ${twin} (old format) was not changed. Over the wire, api-delivery serves only the secrets/ copy; ` +
+  'only SDKs older than the minimum version that read a local config directory (datadir) still read this one, ' +
+  'until qfg secret migrate --cleanup removes it.'
 
 /** `[encrypted *****3fa9c, 51 chars, ends …a1b2] on QUONFIG_KEYSET_PROD (key 9c1e2f3a)` */
 export const encryptedPhrase = (plan: SecretWritePlan): string =>

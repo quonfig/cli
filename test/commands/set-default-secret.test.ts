@@ -317,7 +317,9 @@ describe('set-default on a secret writes qf1 to secrets/ (qfg-mol-hle PR 3)', fu
     .it('a key in both configs/ and secrets/ updates secrets/ and warns about the configs/ copy (Q9)', (ctx) => {
       expect(pushes()[0].files.map((f: {path: string}) => f.path)).to.deep.equal(['secrets/db.password.json'])
       expect(ctx.stderr).to.include(
-        'Note: configs/db.password.json (old format, read by SDKs older than the minimum version) was not changed.',
+        'Note: configs/db.password.json (old format) was not changed. Over the wire, api-delivery serves only the secrets/ copy; ' +
+          'only SDKs older than the minimum version that read a local config directory (datadir) still read this one, ' +
+          'until qfg secret migrate --cleanup removes it.',
       )
     })
 
