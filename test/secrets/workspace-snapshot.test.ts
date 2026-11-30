@@ -643,30 +643,36 @@ describe('readGitBlobs and path shapes (qfg-mol-hle PR 3b final round, L1, M02, 
     expect(err).to.be.instanceOf(Error)
   })
 
-  it('rejects a reply shorter than the size it announced', async () => {
-    // A fake `git` on PATH that answers with a header but too few bytes, exit 0.
-    const bin = path.join(root, 'fakebin')
-    fs.mkdirSync(bin, {recursive: true})
-    const fake = path.join(bin, process.platform === 'win32' ? 'git.cmd' : 'git')
-    if (process.platform === 'win32') fs.writeFileSync(fake, `@echo ${blob} blob 100\r\n@echo short\r\n`)
-    else fs.writeFileSync(fake, `#!/bin/sh\ncat >/dev/null\nprintf '${blob} blob 100\\nshort\\n'\n`, {mode: 0o755})
+  // A fake `git` first on PATH (POSIX only: spawn does not run a .cmd on Windows).
+  const posix = process.platform === 'win32' ? it.skip : it
+  const withFakeGit = async <T>(script: string, fn: () => Promise<T>): Promise<T> => {
+    const bin = fs.mkdtempSync(path.join(root, 'fakebin-'))
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n${script}\n`, {mode: 0o755})
     const savedPath = process.env.PATH
     process.env.PATH = `${bin}${path.delimiter}${savedPath}`
     try {
-      const err = await readGitBlobs(root, [blob]).then(
-        () => {},
-        (error: Error) => error,
-      )
-      expect(err?.message).to.match(/truncated|could not read/)
+      return await fn()
     } finally {
       process.env.PATH = savedPath
     }
+  }
+
+  posix('rejects a reply shorter than the size it announced (exit 0)', async () => {
+    const err = await withFakeGit(`cat >/dev/null\nprintf '${blob} blob 100\\nshort\\n'`, () =>
+      readGitBlobs(root, [blob]).then(
+        () => null,
+        (error: Error) => error,
+      ),
+    )
+    expect(err?.message).to.match(/truncated/)
   })
 
-  it('rejects on a timeout', async () => {
-    const err = await readGitBlobs(bare, [blob], {timeoutMs: 1}).then(
-      () => {},
-      (error: Error) => error,
+  posix('rejects on a timeout', async () => {
+    const err = await withFakeGit('sleep 5', () =>
+      readGitBlobs(root, [blob], {timeoutMs: 200}).then(
+        () => null,
+        (error: Error) => error,
+      ),
     )
     expect(err?.message).to.match(/timed out/)
   })

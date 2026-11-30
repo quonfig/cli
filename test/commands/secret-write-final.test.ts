@@ -10,6 +10,7 @@ import {execFileSync} from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import {fileURLToPath} from 'node:url'
 
 import SetDefault from '../../src/commands/set-default.js'
 import {oldFormatRefusal} from '../../src/secrets/secret-write-flow.js'
@@ -264,7 +265,7 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
       expect(SetDefault.description).to.not.include('(coming)')
       expect(SetDefault.description).to.include('qfg secret migrate')
       const readme = fs.readFileSync(
-        path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../README.md'),
+        path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'),
         'utf8',
       )
       expect(readme).to.not.include('migrate (coming)')
