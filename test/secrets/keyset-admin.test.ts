@@ -101,6 +101,30 @@ describe('create-keyset planning (qfg-mol-5l7.1)', () => {
       expect(addKeysetToManifest(`${plain}\n`, 'QUONFIG_KEYSET', fresh.publicEntry).endsWith('}\n')).to.equal(true)
     })
 
+    // Fix round item 2: never silently change anything but the added keyset.
+    for (const [label, text] of [
+      ['four-space indentation', JSON.stringify({environments: ['production'], workspace: 'w'}, null, 4)],
+      ['compact JSON', JSON.stringify({environments: ['production'], workspace: 'w'})],
+      ['a number JavaScript cannot hold exactly', '{\n  "workspace": "w",\n  "big": 12345678901234567890\n}'],
+      ['a duplicate member', '{\n  "workspace": "w",\n  "workspace": "x"\n}'],
+      ['two trailing newlines', `${JSON.stringify({workspace: 'w'}, null, 2)}\n\n`],
+      ['CRLF line endings', JSON.stringify({workspace: 'w'}, null, 2).replaceAll('\n', '\r\n')],
+    ] as const) {
+      it(`refuses a quonfig.json not in the canonical layout: ${label}`, () => {
+        const error = thrown(() => addKeysetToManifest(text, 'QUONFIG_KEYSET', fresh.publicEntry))
+        expect(error).to.be.instanceOf(KeysetCommandError)
+        expect(error.message).to.contain('quonfig.json is not in the layout Quonfig writes')
+      })
+    }
+
+    it('accepts the canonical layout with and without one trailing newline', () => {
+      const canonical = JSON.stringify({environments: ['development', 'production'], workspace: 'acme/app'}, null, 2)
+      for (const text of [canonical, `${canonical}\n`]) {
+        const after = addKeysetToManifest(text, 'QUONFIG_KEYSET', fresh.publicEntry)
+        expect(after.startsWith(canonical.slice(0, -2))).to.equal(true)
+      }
+    })
+
     it('refuses a keyset that already exists, pointing at add-key', () => {
       const before = quonfigJson({QUONFIG_KEYSET_PROD: {publicKeys: [existing.publicEntry]}})
       const error = thrown(() => addKeysetToManifest(before, 'QUONFIG_KEYSET_PROD', fresh.publicEntry))

@@ -38,6 +38,7 @@ export function checkNewKeysetName(name: unknown): string {
  * [publicEntry]}` added after any existing keyset. Every other member is
  * kept as it is; the file is written with two-space indentation, keeping
  * whether it ended in a newline. Refuses a missing or unreadable file, a
+ * file not in that canonical layout (so nothing but the keyset changes), a
  * `secrets` or `secrets.keysets` that is not an object, and a keyset that
  * already exists (another key for it is `add-key`, not built yet).
  */
@@ -54,6 +55,19 @@ export function addKeysetToManifest(quonfigJsonText: string | undefined, name: s
   }
 
   if (!isPlainObject(manifest)) throw new KeysetCommandError('quonfig.json is not a JSON object; fix it first')
+  // Rewriting the file must change nothing but the new keyset. A file not in
+  // the layout Quonfig writes (two-space JSON.stringify, as app-quonfig and
+  // qfg init write it, with or without one trailing newline) would be
+  // reformatted, and a number JavaScript cannot hold exactly or a duplicate
+  // member would change silently. Refuse it instead.
+  const canonical = JSON.stringify(manifest, null, 2)
+  if (quonfigJsonText !== canonical && quonfigJsonText !== `${canonical}\n`) {
+    throw new KeysetCommandError(
+      'quonfig.json is not in the layout Quonfig writes (two-space JSON, members as stored, at most one trailing newline), ' +
+        'so adding a keyset would change more than the keyset. Normalize quonfig.json in its own commit first',
+    )
+  }
+
   if (manifest.secrets !== undefined && !isPlainObject(manifest.secrets)) {
     throw new KeysetCommandError('quonfig.json "secrets" is not an object; fix it first')
   }
