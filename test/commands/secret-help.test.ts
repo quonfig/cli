@@ -10,6 +10,8 @@ import * as path from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 import Create from '../../src/commands/create.js'
+import SecretCreateKeyset from '../../src/commands/secret/create-keyset.js'
+import SecretStatus from '../../src/commands/secret/status.js'
 import SetDefault from '../../src/commands/set-default.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -17,7 +19,7 @@ const BIN = path.join(ROOT, 'bin', 'run.js')
 const OLD_KEY = 'quonfig.secrets.encryption.key'
 
 function help(command: string): string {
-  const r = spawnSync(process.execPath, [BIN, command, '--help'], {
+  const r = spawnSync(process.execPath, [BIN, ...command.split(' '), '--help'], {
     cwd: ROOT,
     encoding: 'utf8',
     // A minimal env: under NODE_ENV=test oclif would load src/ instead of dist/.
@@ -80,4 +82,31 @@ describe('secret command help (qfg-mol-hle PR 6)', function () {
       expect(long, long.join(' | ')).to.deep.equal([])
     })
   }
+
+  // qfg-mol-5l7.1: the keyset commands.
+  for (const [name, description] of [
+    ['secret create-keyset', SecretCreateKeyset.description],
+    ['secret status', SecretStatus.description],
+  ] as const) {
+    it(`${name}: every description line fits the help width`, () => {
+      const long = String(description)
+        .split('\n')
+        .filter((line) => line.length > 78)
+      expect(long, long.join(' | ')).to.deep.equal([])
+    })
+  }
+
+  it('secret create-keyset --help says the private key is printed once, after the commit', () => {
+    const text = help('secret create-keyset')
+    expect(text).to.include('KEYSET')
+    expect(text).to.match(/prints the private key entry/)
+    expect(text).to.include('qfg secret create-keyset QUONFIG_KEYSET_PROD')
+  })
+
+  it('secret status --help says it never prints a private key and never decrypts', () => {
+    const text = help('secret status')
+    expect(text).to.include('nothing is decrypted')
+    expect(text).to.include('never prints a private key')
+    expect(text).to.include('qfg secret status --json')
+  })
 })
