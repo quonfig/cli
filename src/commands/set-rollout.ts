@@ -186,6 +186,13 @@ until someone with rights merges it):
       return this.err(`Could not find config named ${key}`)
     }
 
+    // qfg-mol-hle PR 5 (M3): refused before any prompt or further request.
+    if (config.type === 'secret') {
+      return this.err(
+        `${key} is a secret: secrets cannot have rollouts (no weighted values in secrets/, spec decision 24)`,
+      )
+    }
+
     // Get environment
     const environment = await getEnvironment({
       command: this,

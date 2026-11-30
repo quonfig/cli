@@ -118,6 +118,12 @@ export async function handleEvalContext(
     const cfg = snap.store.get(key) as ConfigResponse | undefined
     if (!cfg) continue
 
+    // qfg-mol-hle PR 5 (R18), spec 13.1: eval paths never return a secret,
+    // whatever its sendToClientSdk says. sdk-node 1.10's datadir loader does
+    // not read secrets/; this keeps a later SDK that does from leaking one.
+    // (The cast: ConfigResponse's type union has no 'secret' yet.)
+    if ((cfg.type as string) === 'secret') continue
+
     // F3 (qfg-38sf.1 audit): UNCONDITIONAL sendToClientSdk filter. Every qfg
     // serve consumer is a frontend client by definition, so we apply the
     // same gate api-delivery uses for frontend SDK keys

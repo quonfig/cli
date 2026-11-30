@@ -12,6 +12,9 @@ import {APICommand} from '../index.js'
 import {checkRecentEvalsSafetyNudge, type SparklinesResult} from '../delete/safety-nudge.js'
 import {confirmTypedSlug, confirmYesNo} from '../push/confirm.js'
 import isInteractive from '../util/is-interactive.js'
+import {PROPOSE_SECRET_ERROR, knownSecretFailure, openCommandSnapshot, twinNotice} from '../secrets/secret-command.js'
+import {secretPath} from '../secrets/secret-doc.js'
+import {pushWorkspaceFiles, secretCommitMessage} from '../secrets/write-secret.js'
 import {checkmark} from '../util/color.js'
 import {loadTokens} from '../util/token-storage.js'
 import type {JsonObj} from '../result.js'
@@ -47,10 +50,10 @@ function parseFreshShaFromConflict(message: string | undefined): string | undefi
 
 export default class Delete extends APICommand {
   static args = {
-    name: Args.string({description: 'flag/config/log-level key to delete', required: true}),
+    name: Args.string({description: 'flag/config/log-level/secret key to delete', required: true}),
   }
 
-  static description = `Delete a flag, config, or log-level from the workspace.
+  static description = `Delete a flag, config, log-level or secret from the workspace.
 
 DESTRUCTIVE — removes the underlying JSON file from the workspace git repo
 and commits with the actor's identity. The commit history preserves the
@@ -64,6 +67,10 @@ Confirmation is required:
 To PROPOSE the delete instead (a change request: NOT LIVE until someone with
 rights merges it; no --yes needed):
   qfg delete my.flag --propose
+
+A secret (secrets/<key>.json) is deleted directly, in one commit, after the
+same confirmation. Change requests cannot carry secrets yet, so --propose and
+--cr are refused for a secret.
 
 Examples
   qfg delete my.flag --yes
@@ -110,9 +117,15 @@ Examples
       return this.err(`${key} not found in this workspace.`)
     }
 
+    if (item.type === 'secret') {
+      return this.deleteSecret(key, {...flags, proposing: proposeOptions !== undefined})
+    }
+
     const route = DELETE_ROUTES[item.type]
     if (!route) {
-      return this.err(`Cannot delete ${key}: unsupported type "${item.type}". Supported: flag, config, log-level.`)
+      return this.err(
+        `Cannot delete ${key}: unsupported type "${item.type}". Supported: flag, config, log-level, secret.`,
+      )
     }
 
     // qfg-5bjew.37: a proposed delete changes nothing live, so it needs no
@@ -222,6 +235,86 @@ Examples
       }
 
       return this.err(`Failed to delete ${key}: ${res.status} ${JSON.stringify(res.error)}`)
+    }
+  }
+
+  /**
+   * qfg-mol-hle PR 5 (M2, Q8): one `configs.push` delete delta of
+   * secrets/<key>.json, locked to the snapshot's HEAD, after the same
+   * type-the-key-back confirmation as any delete. No value is read or shown.
+   */
+  private async deleteSecret(
+    key: string,
+    flags: {interactive?: boolean; profile?: string; proposing: boolean; workspace?: string; yes: boolean},
+  ): Promise<JsonObj | void> {
+    // Q7: change requests cannot carry secrets yet.
+    if (flags.proposing) return this.err(`Cannot delete ${key}: ${PROPOSE_SECRET_ERROR}`)
+
+    if (!flags.yes) {
+      if (!isInteractive(flags)) {
+        return this.err(`Refusing to delete ${key} without confirmation. Pass --yes or run interactively.`)
+      }
+
+      this.log(`About to delete secret: ${key}`)
+      this.log('This rewrites the workspace repo and is destructive.')
+      const confirmed = await confirmTypedSlug(key, `Type "${key}" to confirm: `)
+      if (!confirmed) {
+        return this.err(`Aborted: ${key} was not typed back exactly. No changes made.`)
+      }
+    }
+
+    const outcome = await this.pushSecretDelete(key, flags.workspace ?? flags.profile)
+    if ('failure' in outcome) return this.err(`Cannot delete ${key}: ${outcome.failure}`)
+    for (const twin of outcome.twins) this.logToStderr(twinNotice(twin))
+    return this.ok(`${checkmark} Deleted secret: ${key} (commit ${outcome.commitSha})`, {
+      commitSha: outcome.commitSha,
+      key,
+      type: 'secret',
+    })
+  }
+
+  private async pushSecretDelete(
+    key: string,
+    workspace: string | undefined,
+  ): Promise<{commitSha: string; twins: string[]} | {failure: string}> {
+    let target: Awaited<ReturnType<typeof openCommandSnapshot>>
+    try {
+      target = await openCommandSnapshot(this, workspace)
+    } catch (error) {
+      const failure = knownSecretFailure(error)
+      if (failure === undefined) throw error
+      return {failure}
+    }
+
+    try {
+      const file = secretPath(key)
+      if (target.snapshot.readFile(file) === undefined) {
+        return {
+          failure: `${file} is not in the workspace (it may have been deleted by someone else); nothing was deleted.`,
+        }
+      }
+
+      // Q9: an old-format copy in configs/ (the transition twin) is not touched.
+      const twins = target.snapshot
+        .findKey(key)
+        .filter((match) => match.dir === 'configs')
+        .map((match) => match.file)
+      const {commitSha} = await pushWorkspaceFiles({
+        files: [{delete: true, path: file}],
+        message: secretCommitMessage({key, verb: 'delete'}),
+        orgSlug: target.orgSlug,
+        snapshot: target.snapshot,
+        workspaceId: target.workspaceId,
+      })
+      return {commitSha, twins}
+    } catch (error) {
+      const failure = knownSecretFailure(error)
+      if (failure === undefined) throw error
+      return {failure}
+    } finally {
+      await target.snapshot.cleanup().catch((error: unknown) => {
+        this.verboseLog('secrets', `could not remove the workspace snapshot: ${String(error)}`)
+      })
     }
   }
 }

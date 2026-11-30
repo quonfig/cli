@@ -9,6 +9,7 @@ import {execSync} from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import {KNOWN_DIRS} from '../verify/validate.js'
 import {SAMPLE_FILES} from './samples.js'
 import {
   PRE_COMMIT_MARKER,
@@ -44,7 +45,15 @@ export interface InitPlan {
 
 // ── Directories that define a workspace ────────────────────────────────
 
+/** The directories `qfg init` creates. It never creates an empty secrets/ (that is `qfg create --secret`'s job). */
 const WORKSPACE_DIRS = ['configs', 'feature-flags', 'segments', 'log-levels', 'schemas']
+
+/**
+ * Any of these existing means the dir is already a workspace: every directory
+ * the validator owns (src/verify KNOWN_DIRS, so secrets/ too) except
+ * schemas-protected. Derived, so the lists cannot drift (qfg-mol-hle PR 5, D1).
+ */
+const DETECT_DIRS = [...KNOWN_DIRS].filter((d) => d !== 'schemas-protected')
 
 // ── Plan ───────────────────────────────────────────────────────────────
 
@@ -53,7 +62,7 @@ export function planInit(options: InitOptions): InitPlan {
   const actions: InitAction[] = []
 
   // Detect first-time vs update: do any workspace dirs already exist?
-  const isFirstTime = !WORKSPACE_DIRS.some((d) => fs.existsSync(path.join(dir, d)))
+  const isFirstTime = !DETECT_DIRS.some((d) => fs.existsSync(path.join(dir, d)))
 
   // Resolve samples flag: first-time → default on, update → default off
   const includeSamples = options.samples ?? isFirstTime

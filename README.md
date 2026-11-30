@@ -1090,7 +1090,7 @@ _See code: [src/commands/create.ts](https://github.com/quonfig/cli/blob/v0.13.0/
 
 ## `qfg delete NAME`
 
-Delete a flag, config, or log-level from the workspace.
+Delete a flag, config, log-level or secret from the workspace.
 
 ```
 USAGE
@@ -1098,7 +1098,7 @@ USAGE
     [--description <value>] [--propose] [--title <value>]
 
 ARGUMENTS
-  NAME  flag/config/log-level key to delete
+  NAME  flag/config/log-level/secret key to delete
 
 FLAGS
   --cr=<value>           add this change to your open change request #<n> instead of opening a new one (implies
@@ -1117,7 +1117,7 @@ GLOBAL FLAGS
       --verbose            Verbose output
 
 DESCRIPTION
-  Delete a flag, config, or log-level from the workspace.
+  Delete a flag, config, log-level or secret from the workspace.
 
   DESTRUCTIVE — removes the underlying JSON file from the workspace git repo
   and commits with the actor's identity. The commit history preserves the
@@ -1131,6 +1131,10 @@ DESCRIPTION
   To PROPOSE the delete instead (a change request: NOT LIVE until someone with
   rights merges it; no --yes needed):
   qfg delete my.flag --propose
+
+  A secret (secrets/<key>.json) is deleted directly, in one commit, after the
+  same confirmation. Change requests cannot carry secrets yet, so --propose and
+  --cr are refused for a secret.
 
   Examples
   qfg delete my.flag --yes
@@ -1264,13 +1268,14 @@ Show keys for your config/feature flags/etc.
 ```
 USAGE
   $ qfg flag list [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--configs] [--feature-flags]
-    [--log-levels] [--schemas] [--segments]
+    [--log-levels] [--schemas] [--secrets] [--segments]
 
 FLAGS
   --configs        include configs
   --feature-flags  include flags
   --log-levels     include log levels
   --schemas        include schemas
+  --secrets        include secrets (never their values)
   --segments       include segments
 
 GLOBAL FLAGS
@@ -1293,6 +1298,8 @@ EXAMPLES
   $ qfg flag list
 
   $ qfg flag list --feature-flags
+
+  $ qfg flag list --secrets
 ```
 
 ## `qfg flag show [NAME]`
@@ -1637,13 +1644,14 @@ Show keys for your config/feature flags/etc.
 ```
 USAGE
   $ qfg list [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--configs] [--feature-flags]
-    [--log-levels] [--schemas] [--segments]
+    [--log-levels] [--schemas] [--secrets] [--segments]
 
 FLAGS
   --configs        include configs
   --feature-flags  include flags
   --log-levels     include log levels
   --schemas        include schemas
+  --secrets        include secrets (never their values)
   --segments       include segments
 
 GLOBAL FLAGS
@@ -1666,6 +1674,8 @@ EXAMPLES
   $ qfg list
 
   $ qfg list --feature-flags
+
+  $ qfg list --secrets
 ```
 
 _See code: [src/commands/list.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/list.ts)_

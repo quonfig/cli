@@ -7,7 +7,7 @@ import {executeInit, planInit} from '../../src/init/init-workspace.js'
 import {SAMPLE_FILES} from '../../src/init/samples.js'
 import {agentsMdTemplate, claudeMdTemplate, PRE_COMMIT_MARKER, readmeTemplate} from '../../src/init/templates.js'
 import {writeWorkspaceSlug, readWorkspaceSlug} from '../../src/util/quonfig-json.js'
-import {validateWorkspace} from '../../src/verify/validate.js'
+import {KNOWN_DIRS, validateWorkspace} from '../../src/verify/validate.js'
 
 const HOSTED_SCHEMA_URL = 'https://api.quonfig.com/schemas/v1/stored-config.json'
 
@@ -42,6 +42,42 @@ describe('qfg init', () => {
         const plan = planInit({dir, dryRun: false, samples: undefined})
         expect(plan.isFirstTime).to.be.false
         expect(plan.samplesIncluded).to.be.false
+      } finally {
+        fs.rmSync(dir, {recursive: true, force: true})
+      }
+    })
+
+    // qfg-mol-hle PR 5 (D1): the detection list is verify's KNOWN_DIRS (minus
+    // schemas-protected), so a workspace holding only secrets/ is not new.
+    it('a dir with only secrets/ is not first-time', () => {
+      const dir = tmpDir()
+      try {
+        fs.mkdirSync(path.join(dir, 'secrets'))
+        const plan = planInit({dir, dryRun: false, samples: undefined})
+        expect(plan.isFirstTime).to.be.false
+        expect(plan.samplesIncluded).to.be.false
+      } finally {
+        fs.rmSync(dir, {recursive: true, force: true})
+      }
+    })
+
+    it('every validated content dir except schemas-protected marks an existing workspace', () => {
+      for (const d of [...KNOWN_DIRS].filter((k) => k !== 'schemas-protected')) {
+        const dir = tmpDir()
+        try {
+          fs.mkdirSync(path.join(dir, d))
+          expect(planInit({dir, dryRun: false, samples: undefined}).isFirstTime, d).to.be.false
+        } finally {
+          fs.rmSync(dir, {recursive: true, force: true})
+        }
+      }
+    })
+
+    it('init does not create an empty secrets/', () => {
+      const dir = tmpDir()
+      try {
+        const plan = planInit({dir, dryRun: false, samples: undefined})
+        expect(plan.actions.map((a) => a.path)).to.not.include('secrets')
       } finally {
         fs.rmSync(dir, {recursive: true, force: true})
       }

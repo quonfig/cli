@@ -10,6 +10,16 @@ import {getApiBase} from '../test-domain-helper.js'
 
 const metadataResponse = {
   configs: [
+    // qfg-mol-hle PR 5: metadata/list includes the secret family for every caller (spec decision 31).
+    {
+      key: 'stripe.api-key',
+      type: 'secret',
+      valueType: 'string',
+      version: 1,
+      id: 9,
+      name: 'Stripe API key',
+      description: 'A qf1 secret',
+    },
     {
       key: 'feature-flag.integer',
       type: 'feature_flag',
