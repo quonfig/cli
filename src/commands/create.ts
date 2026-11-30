@@ -63,14 +63,15 @@ Use --type to specify the kind of item:
   duration      An ISO 8601 duration string, e.g. PT30S, PT5M, PT1H30M (SDK returns milliseconds)
   log_level     A dynamic log level (value must be one of ${LOG_LEVELS.join('/')})
 
-Secrets (--secret) are encrypted on this machine to one of the workspace's
-keysets (quonfig.json secrets.keysets) and stored in secrets/<key>.json. Writing
-needs no private key. With several keysets, pick one with --keyset (or at the
-prompt). Secrets are STRING-ONLY: --secret implies --type string, so you can
-leave --type off. To store a JSON secret, store the JSON as a string secret and
-JSON.parse it in your app. The CLI never prints a secret's plaintext: it shows
-the keyset, its key fingerprint and a redacted summary like
-[encrypted *****3fa9c, 51 chars, ends …a1b2].
+Secrets (--secret) are encrypted on this machine to one of the
+workspace's keysets (quonfig.json secrets.keysets) and stored in
+secrets/<key>.json. Writing needs no private key. With several keysets,
+pick one with --keyset (or at the prompt). Secrets are STRING-ONLY:
+--secret implies --type string, so you can leave --type off. To store a
+JSON secret, store the JSON as a string secret and JSON.parse it in your
+app. The CLI never prints a secret's plaintext: it shows the keyset, its
+key fingerprint and a redacted summary like
+[encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
 
 Keep the value out of argv / shell history / agent transcripts with:
   --value-stdin             read the value from stdin

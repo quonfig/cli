@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **BREAKING (secrets): `--secret` writes the new qf1 format.** `qfg create --secret` and `qfg set-default` on a secret encrypt the value locally to a keyset's public key from `quonfig.json` and commit `secrets/<key>.json` in one push. No private key is needed to write. Old-format values (`decryptWith` + `quonfig.secrets.encryption.key`) are no longer written. `set-default` on a key that still holds old-format values is refused until it is migrated with `qfg secret migrate`. Change requests cannot carry secrets yet, so `--propose` and `--cr` are refused for a secret, including `qfg delete <secret> --propose`. `create --secret --json` now returns `{key, path, scope, commitSha, keysetSource, value}`, where `value` is the redacted summary with `keyset` and `keyFingerprint`. (qfg-mol-hle)
+
+- **feat(secrets): `--keyset QUONFIG_KEYSET_<NAME>`** chooses the keyset to encrypt to. It is needed only when the workspace has several keysets and there is no current value whose keyset to keep. Interactively, a prompt lists the keysets and whether this machine can read each. Moving a value to another keyset prints a notice. (qfg-mol-hle)
+
+- **feat(secrets): qf1 reads.** `qfg get` shows a secret redacted, with its keyset and key fingerprint (`[encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]`), and with `not readable here: <reason>` when this machine lacks the key. `--reveal` decrypts with the private key in the keyset's env var (`QUONFIG_KEYSET`, `QUONFIG_KEYSET_PROD`, ...). `qfg run` decrypts secrets locally in both modes and fails before starting the child if one cannot be read; it never passes ciphertext on as a value. `qfg info`, change-request views and `--verbose` show qf1 values redacted. Old-format values still decrypt the old way. (qfg-mol-hle)
+
+- **feat(secrets): the secret family everywhere else.** `qfg list --secrets` filters to secrets (values are never listed). `qfg delete <secret>` deletes `secrets/<key>.json` in one commit after the usual confirmation; an old-format `configs/` copy of the key is left in place and the command says so. `set-rollout` refuses a secret (secrets have no weighted values). `qfg serve` never returns a secret, `qfg generate` never types one, and `qfg init`, the push summary and `qfg migrate` know the `secrets/` directory. (qfg-mol-hle)
+
+- **deprecate(secrets): `--secret-key-name`.** qf1 secrets are encrypted to a keyset, not to a named key config. With `--secret` the flag is an error; without it, a note says it no longer applies. (qfg-mol-hle)
+
+- **notice(secrets): minimum SDK versions.** Backend SDKs read qf1 secrets only from a minimum version; an older SDK returns the encrypted text as the value. The first secret written to a workspace prints this notice with the versions page: https://docs.quonfig.com/docs/explanations/features/secret-management (qfg-mol-hle)
+
+- **fix(verify): keyset names in error texts follow the cross-SDK rule.** An invalid keyset name is never echoed, only its length and the pattern `^QUONFIG_KEYSET(_[A-Z0-9]+)*$`; a valid name is cut to 64 characters plus `...`. This covers `qfg verify`, the push hook and every CLI message. What is accepted or rejected does not change. (qfg-mol-hle)
+
 ## 0.13.0 - 2026-11-23
 
 - **feat(auth): `QUONFIG_WORKSPACE` is optional with `QUONFIG_API_KEY`.** An API key belongs to one workspace, so the CLI now asks Quonfig which one and uses it. `--workspace`, `QUONFIG_WORKSPACE` and a `quonfig.json` pin still win, and none of them triggers the lookup. This covers API commands, `qfg run`, `qfg generate`, `qfg pull`, `qfg push`, `qfg sync` and `qfg workspace bootstrap`. A rejected key now says the key was rejected instead of asking for a workspace. (qfg-oscj0.8)

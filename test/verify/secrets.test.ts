@@ -945,7 +945,16 @@ describe('verify: parseQf1Keyless split (qfg-mol-hle)', () => {
   it('parseQf1Keyless is unchanged on every fixture value', () => {
     for (const input of inputs) {
       const label = typeof input === 'string' ? input.slice(0, 80) : String(input)
-      expect(parseQf1Keyless(input), label).to.deep.equal(preSplitParseQf1Keyless(input))
+      const now = parseQf1Keyless(input)
+      const before = preSplitParseQf1Keyless(input)
+      // qfg-mol-hle PR 6: only the TEXT of invalid_keyset_name changed (the
+      // cross-SDK rule); every verdict and every other reason is identical.
+      if (!now.ok && !before.ok && now.errorClass === 'invalid_keyset_name') {
+        expect({...now, reason: ''}, label).to.deep.equal({...before, reason: ''})
+        expect(now.reason, label).to.match(/^keyset name \(\d+ characters\) does not match \^QUONFIG_KEYSET/)
+      } else {
+        expect(now, label).to.deep.equal(before)
+      }
     }
   })
 
@@ -1084,14 +1093,77 @@ describe('verify: quoteUntrustedName escapes every code unit outside printable A
     expect(quoteUntrustedName(`${'X'.repeat(63)}\u{1F511}tail`)).to.equal(`"${'X'.repeat(63)}\\ud83d"`)
   })
 
-  it('is what parseQf1Keyless uses for an invalid keyset name', () => {
+  it('is no longer used for an invalid keyset name: parseQf1Keyless reports its length only', () => {
     const value = positive('short-ascii').ciphertext.replace('QUONFIG_KEYSET_TEST', 'QUONFIG_KEYSET_\u009B31m\u00A0')
     const parsed = parseQf1Keyless(value)
     expect(parsed.ok).to.be.false
     if (!parsed.ok) {
       expect(parsed.errorClass).to.equal('invalid_keyset_name')
-      expect(parsed.reason).to.include('"QUONFIG_KEYSET_\\u009b31m\\u00a0"')
+      // qfg-mol-hle PR 6: the name is never echoed, only its length.
+      expect(parsed.reason).to.equal('keyset name (20 characters) does not match ^QUONFIG_KEYSET(_[A-Z0-9]+)*$')
       expect(PRINTABLE_ASCII.test(parsed.reason)).to.be.true
     }
+  })
+})
+
+/**
+ * qfg-mol-hle PR 6: the push hook's own texts follow the cross-SDK keyset-name
+ * rule. An invalid name is never echoed (its length and the spec 2 pattern
+ * only); a valid one is cut to 64 characters plus `...`. Verdicts and error
+ * classes do not change (the oracle test above, and the vector suites).
+ */
+describe('verify: keyset names in hook messages (qfg-mol-hle PR 6)', () => {
+  const PATTERN = '^QUONFIG_KEYSET(_[A-Z0-9]+)*$'
+  const LONG = `QUONFIG_KEYSET_${'H'.repeat(200)}`
+  const SHOWN = `${LONG.slice(0, 64)}...`
+  const sample = positive('short-ascii').ciphertext // QUONFIG_KEYSET_TEST / b3f48931
+  const relabel = (name: string) => sample.replace('qf1:QUONFIG_KEYSET_TEST:', `qf1:${name}:`)
+  const onDefault = (value: string) =>
+    secretDoc('a.b', {default: {rules: [{criteria: always, value: secretValue(value)}]}, environments: []})
+
+  for (const name of ['HOME', 'EVIL_VAR', 'QUONFIG_KEYSET_lower', 'QUONFIG_KEYSET\u0007\u001B[31m']) {
+    it(`a qf1 value on ${JSON.stringify(name)}: length and pattern only`, () => {
+      const parsed = parseQf1Keyless(relabel(name))
+      expect(parsed.ok).to.be.false
+      if (parsed.ok) return
+      expect(parsed.errorClass).to.equal('invalid_keyset_name')
+      expect(parsed.reason).to.equal(`keyset name (${name.length} characters) does not match ${PATTERN}`)
+      const list = errors(workspace({'secrets/a.b.json': onDefault(relabel(name))}))
+      expect(list.join('\n')).to.include(`(${name.length} characters) does not match ${PATTERN}`)
+      if (name !== 'HOME') expect(list.join('\n')).to.not.include(name)
+    })
+  }
+
+  it('an invalid keyset name in quonfig.json: length and pattern only', () => {
+    const bad = 'HOME\u009B31m'
+    const keysets = {...VALID_KEYSETS, [bad]: {publicKeys: VALID_KEYSETS.QUONFIG_KEYSET.publicKeys}}
+    const list = errors(workspace({'configs/x.json': configDoc('x')}, quonfigJson({keysets})))
+    expect(list).to.deep.equal([
+      `quonfig.json: secrets.keysets: keyset name (${bad.length} characters) does not match ${PATTERN}`,
+    ])
+  })
+
+  it('a long undeclared keyset is cut to 64 characters plus ...', () => {
+    const list = errors(workspace({'secrets/a.b.json': onDefault(relabel(LONG))}))
+    expect(list).to.have.length(1)
+    expect(list[0]).to.include(`keyset ${SHOWN} fingerprint b3f48931, but keyset ${SHOWN} is not declared`)
+    expect(list[0]).to.not.include(LONG)
+  })
+
+  it('a long keyset holding another key is cut in the retired-key text', () => {
+    const keysets = {...VALID_KEYSETS, [LONG]: {publicKeys: VALID_KEYSETS.QUONFIG_KEYSET.publicKeys}}
+    const list = errors(workspace({'secrets/a.b.json': onDefault(relabel(LONG))}, quonfigJson({keysets})))
+    expect(list).to.have.length(1)
+    expect(list[0]).to.include(
+      `keyset ${SHOWN} fingerprint b3f48931, which is not in quonfig.json secrets.keysets.${SHOWN}.publicKeys`,
+    )
+    expect(list[0]).to.not.include(LONG)
+  })
+
+  it('a long keyset with an empty publicKeys list is cut', () => {
+    const keysets = {...VALID_KEYSETS, [LONG]: {publicKeys: []}}
+    const list = errors(workspace({'configs/x.json': configDoc('x')}, quonfigJson({keysets})))
+    expect(list.join('\n')).to.include(`secrets.keysets.${SHOWN}`)
+    expect(list.join('\n')).to.not.include(LONG)
   })
 })

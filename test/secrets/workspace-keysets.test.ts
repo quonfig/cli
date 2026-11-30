@@ -52,7 +52,9 @@ describe('readWorkspaceKeysets (spec 10.1, qfg-mol-hle)', () => {
   it('leaves out a keyset with an invalid name and reports it', () => {
     const {keysets, problems} = readWorkspaceKeysets(quonfigJson({HOME: {publicKeys: [a.publicEntry]}}))
     expect(keysets).to.deep.equal([])
-    expect(problems.join('\n')).to.include('keyset name "HOME" does not match')
+    // Cross-SDK rule (qfg-mol-hle PR 6): the invalid name is never echoed.
+    expect(problems.join('\n')).to.include('keyset name (4 characters) does not match ^QUONFIG_KEYSET(_[A-Z0-9]+)*$')
+    expect(problems.join('\n')).to.not.include('HOME')
   })
 
   it('no secrets member, or no quonfig.json at all, means no keysets', () => {

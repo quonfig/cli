@@ -73,6 +73,17 @@ describe('qfg init', () => {
       }
     })
 
+    // M18 (#122 validation): schemas-protected/ alone does not make a workspace.
+    it('a dir with only schemas-protected/ is still first-time', () => {
+      const dir = tmpDir()
+      try {
+        fs.mkdirSync(path.join(dir, 'schemas-protected'))
+        expect(planInit({dir, dryRun: false, samples: undefined}).isFirstTime).to.be.true
+      } finally {
+        fs.rmSync(dir, {recursive: true, force: true})
+      }
+    })
+
     it('init does not create an empty secrets/', () => {
       const dir = tmpDir()
       try {

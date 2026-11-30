@@ -12,7 +12,7 @@ import {APICommand} from '../index.js'
 import {checkRecentEvalsSafetyNudge, type SparklinesResult} from '../delete/safety-nudge.js'
 import {confirmTypedSlug, confirmYesNo} from '../push/confirm.js'
 import isInteractive from '../util/is-interactive.js'
-import {PROPOSE_SECRET_ERROR, knownSecretFailure, openCommandSnapshot, twinNotice} from '../secrets/secret-command.js'
+import {knownSecretFailure, openCommandSnapshot} from '../secrets/secret-command.js'
 import {secretPath} from '../secrets/secret-doc.js'
 import {pushWorkspaceFiles, secretCommitMessage} from '../secrets/write-secret.js'
 import {checkmark} from '../util/color.js'
@@ -37,6 +37,18 @@ const DELETE_ROUTES: Record<string, {endpoint: string; keyField: string}> = {
   feature_flag: {endpoint: '/api/v1/flags/delete', keyField: 'flagKey'},
   log_level: {endpoint: '/api/v1/logLevels/delete', keyField: 'logLevelKey'},
 }
+
+/** Q7 for a delete: change requests cannot carry secrets yet, so the secret is deleted directly. */
+const proposeDeleteSecretError = (key: string): string =>
+  `Change requests cannot carry secrets yet; delete it directly with qfg delete ${key} (without --propose / --cr).`
+
+/**
+ * L1 (#122 validation): deleting secrets/<key>.json leaves an old-format
+ * configs/ copy (the transition twin) live; say so, and how to remove it.
+ */
+const deletedTwinNotice = (key: string, twin: string): string =>
+  `Note: ${key} still exists in ${twin} (old format), so the key is still live, and new SDKs will now fail to read it. ` +
+  `Run \`qfg delete ${key}\` again to remove it.`
 
 /**
  * Parse the fresh SHA out of a 409 conflict message of the form
@@ -248,7 +260,7 @@ Examples
     flags: {interactive?: boolean; profile?: string; proposing: boolean; workspace?: string; yes: boolean},
   ): Promise<JsonObj | void> {
     // Q7: change requests cannot carry secrets yet.
-    if (flags.proposing) return this.err(`Cannot delete ${key}: ${PROPOSE_SECRET_ERROR}`)
+    if (flags.proposing) return this.err(`Cannot delete ${key}: ${proposeDeleteSecretError(key)}`)
 
     if (!flags.yes) {
       if (!isInteractive(flags)) {
@@ -265,7 +277,7 @@ Examples
 
     const outcome = await this.pushSecretDelete(key, flags.workspace ?? flags.profile)
     if ('failure' in outcome) return this.err(`Cannot delete ${key}: ${outcome.failure}`)
-    for (const twin of outcome.twins) this.logToStderr(twinNotice(twin))
+    for (const twin of outcome.twins) this.logToStderr(deletedTwinNotice(key, twin))
     return this.ok(`${checkmark} Deleted secret: ${key} (commit ${outcome.commitSha})`, {
       commitSha: outcome.commitSha,
       key,
@@ -281,9 +293,14 @@ Examples
     try {
       target = await openCommandSnapshot(this, workspace)
     } catch (error) {
+      // Known failures name their cause; anything else (the read token or the
+      // clone failed) is reported without its text, which can carry a URL.
       const failure = knownSecretFailure(error)
-      if (failure === undefined) throw error
-      return {failure}
+      if (failure !== undefined) return {failure}
+      this.verboseLog('secrets', `could not open the workspace snapshot: ${String(error)}`)
+      return {
+        failure: 'the workspace snapshot could not be opened; nothing was deleted (run with --verbose for the cause)',
+      }
     }
 
     try {

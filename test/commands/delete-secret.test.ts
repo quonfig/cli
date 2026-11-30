@@ -11,6 +11,7 @@ import {expect, test} from '@oclif/test'
 import {HttpResponse, http} from 'msw'
 import {setupServer} from 'msw/node'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import {PassThrough} from 'node:stream'
 import {pathToFileURL} from 'node:url'
@@ -35,6 +36,8 @@ const key = testKey()
 type Recorded = {body: any; url: string}
 const state: {
   listed: Array<{key: string; type: string; valueType: string; version?: string}>
+  /** gitea/token: a status to fail with, else a token for repoUrl. */
+  tokenStatus?: number
   push: {body: unknown; status: number}
   repoHead: string
   repoUrl: string
@@ -68,6 +71,7 @@ function reset(): void {
   state.listed = [{key: KEY, type: 'secret', valueType: 'string', version: 'd'.repeat(40)}]
   state.push = {body: {json: {commitSha: 'c'.repeat(40)}}, status: 200}
   state.requests = []
+  state.tokenStatus = undefined
   workspace({'quonfig.json': MANIFEST, [SECRET_FILE]: storedSecret(KEY)})
 }
 
@@ -90,6 +94,7 @@ const server = setupServer(
   }),
   http.post(`${api}/api/v1/gitea/token`, async ({request}) => {
     await record(request)
+    if (state.tokenStatus) return HttpResponse.json({json: {message: 'no token'}}, {status: state.tokenStatus})
     // Already expired, so every command mints again and never reuses an
     // earlier test's repo URL from the token store.
     return HttpResponse.json({
@@ -218,7 +223,10 @@ describe('delete a secret (qfg-mol-hle PR 5, M2)', () => {
       .stderr()
       .command(['delete', KEY, ...argv])
       .catch((error) => {
-        expect(error.message).to.contain('Change requests cannot carry secrets yet')
+        expect(error.message).to.equal(
+          `Cannot delete ${KEY}: Change requests cannot carry secrets yet; delete it directly with qfg delete ${KEY} (without --propose / --cr).`,
+        )
+        expect(error.message).to.not.contain('set-default')
       })
       .it(`delete ${argv[0]} on a secret refused, nothing proposed or written`, () => {
         expect(writes()).to.deep.equal([])
@@ -267,7 +275,69 @@ describe('delete a secret (qfg-mol-hle PR 5, M2)', () => {
     .it('a transition twin in configs/ is left alone, and says so', (ctx) => {
       expect(pushes()).to.have.length(1)
       expect(pushes()[0].files.map((f: {path: string}) => f.path)).to.deep.equal([SECRET_FILE])
-      expect(ctx.stderr).to.contain(`configs/${KEY}.json`)
-      expect(ctx.stderr).to.contain('was not changed')
+      // L1 (#122 validation): the key is still live as an old-format config.
+      expect(ctx.stderr).to.contain(
+        `Note: ${KEY} still exists in configs/${KEY}.json (old format), so the key is still live, and new SDKs will now fail to read it. Run \`qfg delete ${KEY}\` again to remove it.`,
+      )
+    })
+
+  // M10 (#122 validation): the snapshot is removed after a delete, on success and on failure.
+  const snapshotDirs = () =>
+    fs
+      .readdirSync(os.tmpdir())
+      .filter((d) => d.startsWith('qfg-secret-snapshot-'))
+      .sort()
+  let dirsBefore: string[] = []
+  test
+    .stdout()
+    .stderr()
+    .do(() => {
+      dirsBefore = snapshotDirs()
+    })
+    .command(['delete', KEY, '--yes'])
+    .it('leaves no snapshot directory after a successful delete', () => {
+      expect(pushes()).to.have.length(1)
+      expect(snapshotDirs()).to.deep.equal(dirsBefore)
+    })
+
+  for (const [label, setup] of [
+    [
+      'a refused delete',
+      () => {
+        state.push = {body: {json: {code: 'CONFLICT', message: 'workspace HEAD moved'}}, status: 409}
+      },
+    ],
+    ['a delete of a file the snapshot lacks', () => workspace({'quonfig.json': MANIFEST})],
+  ] as const) {
+    test
+      .stdout()
+      .stderr()
+      .do(() => {
+        dirsBefore = snapshotDirs()
+        setup()
+      })
+      .command(['delete', KEY, '--yes'])
+      .catch((error) => expect(error.message).to.match(/^Cannot delete /))
+      .it(`leaves no snapshot directory after ${label}`, () => {
+        expect(snapshotDirs()).to.deep.equal(dirsBefore)
+      })
+  }
+
+  // M12 (#122 validation): a snapshot that cannot be opened is reported, with nothing pushed.
+  test
+    .stdout()
+    .stderr()
+    .do(() => {
+      state.tokenStatus = 500
+    })
+    .command(['delete', KEY, '--yes'])
+    .catch((error) => {
+      expect(error.message).to.equal(
+        `Cannot delete ${KEY}: the workspace snapshot could not be opened; nothing was deleted (run with --verbose for the cause)`,
+      )
+      expect(error.message).to.not.match(/https?:|file:|token/i)
+    })
+    .it('a snapshot that cannot be opened is reported as nothing deleted', () => {
+      expect(pushes()).to.deep.equal([])
     })
 })
