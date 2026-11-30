@@ -32,7 +32,8 @@ import {type SecretCommitMessage, type WorkspaceFileChange, secretCommitMessage}
  */
 export const oldFormatRefusal = (key: string): string =>
   `${key} holds old-format encrypted values, which this version of qfg cannot change. ` +
-  'Move them to secrets/ with `qfg secret migrate` (without --apply it only shows the plan), ' +
+  'Move them to secrets/ with `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` ' +
+  '(one --map per old key; without --apply it only shows the plan), ' +
   `then run qfg set-default ${key} again.`
 
 /**

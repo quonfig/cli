@@ -120,7 +120,9 @@ fingerprint and a redacted summary like
 [encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
 Secrets cannot be proposed in a change request yet. A key holding
 old-format encrypted values cannot be changed by this version of qfg:
-move it to secrets/ with \`qfg secret migrate\`, then use set-default.
+move it to secrets/ with
+\`qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME\` (one --map per old
+key; without --apply it only shows the plan), then use set-default.
 Rotate a secret without the value entering argv / shell history:
   pbpaste | qfg set-default stripe.api-key --environment production --secret --value-stdin --confirm
   qfg set-default stripe.api-key --environment production --secret --value-from-env STRIPE_API_KEY --confirm

@@ -289,9 +289,12 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
       const text = oldFormatRefusal('db.password')
       expect(text).to.equal(
         'db.password holds old-format encrypted values, which this version of qfg cannot change. ' +
-          'Move them to secrets/ with `qfg secret migrate` (without --apply it only shows the plan), ' +
+          'Move them to secrets/ with `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` ' +
+          '(one --map per old key; without --apply it only shows the plan), ' +
           'then run qfg set-default db.password again.',
       )
+      // A bare `qfg secret migrate` is refused: --map is required (validator, cli#127).
+      expect(text).to.not.match(/`qfg secret migrate`/)
       expect(text).to.not.include('later release')
       expect(text).to.not.include('0.13.0')
       expect(text).to.not.include('npx')
@@ -331,7 +334,7 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
       expect(SetDefault.description).to.not.include('later release')
       expect(SetDefault.description).to.not.include('0.13.0')
       expect(SetDefault.description.replaceAll('\n', ' ')).to.include(
-        'move it to secrets/ with `qfg secret migrate`, then use set-default.',
+        'move it to secrets/ with `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` (one --map per old key; without --apply it only shows the plan), then use set-default.',
       )
       const readme = fs.readFileSync(
         path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'),
