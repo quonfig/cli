@@ -172,6 +172,7 @@ script doesn't need to know which env it's running in.
 * [`qfg sdk-key create`](#qfg-sdk-key-create)
 * [`qfg sdk-key list`](#qfg-sdk-key-list)
 * [`qfg sdk-key revoke KEYID`](#qfg-sdk-key-revoke-keyid)
+* [`qfg secret migrate`](#qfg-secret-migrate)
 * [`qfg serve`](#qfg-serve)
 * [`qfg set-default [NAME]`](#qfg-set-default-name)
 * [`qfg set-rollout [NAME]`](#qfg-set-rollout-name)
@@ -2402,6 +2403,66 @@ EXAMPLES
 ```
 
 _See code: [src/commands/sdk-key/revoke.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/sdk-key/revoke.ts)_
+
+## `qfg secret migrate`
+
+Move old-format secrets to secrets/ (one-off, side by side).
+
+```
+USAGE
+  $ qfg secret migrate [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--apply] [--cleanup] [--map
+    OLD_ENV_VAR=QUONFIG_KEYSET_NAME...] [--plain-keyset QUONFIG_KEYSET_NAME]
+
+FLAGS
+  --apply                                   write the commit (without it, only show what would change)
+  --cleanup                                 delete the configs/ copies that have a secrets/ twin, and the old encryption
+                                            key config
+  --map=OLD_ENV_VAR=QUONFIG_KEYSET_NAME...  old key env var and the keyset its values move to (repeat per old key)
+  --plain-keyset=QUONFIG_KEYSET_NAME        keyset for plaintext values that sit beside encrypted ones in a secret
+                                            config
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Move old-format secrets to secrets/ (one-off, side by side).
+
+  For every config holding old-format encrypted values (decryptWith), this
+  decrypts each value with the old key on this machine and encrypts it to a
+  keyset from quonfig.json, writing secrets/<key>.json with the same rules,
+  criteria and environments. The configs/ copy is left as it is, so SDKs
+  older than the minimum version keep reading it.
+
+  --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME says which keyset the values opened
+  by each old key go to (repeat it per old key). Only env vars named in --map
+  are read; each value is opened by whichever of them opens it. Plaintext
+  values beside encrypted ones go to --plain-keyset. Every value is encrypted
+  to its keyset's first public key; no private key of a keyset is needed.
+
+  Without --apply nothing is written: the command prints what would change.
+  With --apply it writes ONE commit that only adds secrets/ files. Any value
+  it cannot move refuses the whole run.
+
+  Later, once every service reads secrets/, --cleanup deletes the configs/
+  copies that have a secrets/ twin and the old encryption key config, in ONE
+  commit (again only with --apply). It refuses while any twin is missing.
+
+  The CLI never prints a value or a key: the table shows the scope, the old
+  key's env var, and the keyset and key fingerprint each value now uses.
+
+EXAMPLES
+  $ qfg secret migrate --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --plain-keyset QUONFIG_KEYSET
+
+  $ qfg secret migrate --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --plain-keyset QUONFIG_KEYSET --apply
+
+  $ qfg secret migrate --cleanup --apply
+```
+
+_See code: [src/commands/secret/migrate.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/secret/migrate.ts)_
 
 ## `qfg serve`
 
