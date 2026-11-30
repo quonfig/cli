@@ -1,6 +1,7 @@
 import {expect} from 'chai'
 
 import {summarizeDiff, type FileDelta} from '../../src/push/diff-summary.js'
+import {KNOWN_DIRS} from '../../src/verify/validate.js'
 
 describe('summarizeDiff', () => {
   describe('grouping + counts', () => {
@@ -218,6 +219,28 @@ describe('summarizeDiff', () => {
 
       expect(text).to.include('WARNING:')
       expect(text.toLowerCase()).to.include('unpinned')
+    })
+  })
+
+  // qfg-mol-hle PR 5 (D2): secrets/ is a named row, not `other`.
+  describe('secrets', () => {
+    it('secrets/ deltas get their own row', () => {
+      const summary = summarizeDiff([
+        {kind: 'added', path: 'secrets/db.password.json'},
+        {kind: 'deleted', path: 'secrets/old.token.json'},
+        {kind: 'modified', path: 'configs/pricing.json'},
+      ])
+      expect(summary.byGroup.secrets).to.deep.equal({added: 1, deleted: 1, modified: 0})
+      expect(summary.byGroup.other).to.equal(undefined)
+      const text = summary.renderText({workspaceSlug: 'acme'})
+      expect(text).to.match(/secrets\/\s+\+1\s+~0\s+-1/)
+      expect(text).to.not.match(/^\s+other\//m)
+    })
+
+    it('every directory the validator owns is a named row', () => {
+      for (const dir of KNOWN_DIRS) {
+        expect(summarizeDiff([{kind: 'added', path: `${dir}/x.json`}]).byGroup, dir).to.have.property(dir)
+      }
     })
   })
 })

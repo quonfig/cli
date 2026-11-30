@@ -1,4 +1,6 @@
 import {expect, test} from '@oclif/test'
+import {HttpResponse, http} from 'msw'
+import {PassThrough} from 'node:stream'
 
 import {synthesizeVariants} from '../../src/commands/set-rollout.js'
 import {resetClientCache} from '../../src/util/get-client.js'
@@ -6,6 +8,7 @@ import {resetClientCache} from '../../src/util/get-client.js'
 // metadata/environments/update endpoints.
 import {flagsUpdateCapture, server} from '../responses/set-default.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
+import {getApiBase} from '../test-domain-helper.js'
 
 describe('set-rollout', () => {
   describe('synthesizeVariants', () => {
@@ -245,6 +248,85 @@ describe('set-rollout', () => {
       .command(['set-rollout', 'targeted.flag', '--environment=Development', '--true-percent=25', '--confirm'])
       .it('a first rollout (no weighted fallback yet) defaults to user.key', () => {
         expect(fallbackHashBy('Development')).to.equal('user.key')
+      })
+  })
+
+  // qfg-mol-hle PR 5 (M3): a secret has no weighted values (spec decision 24),
+  // so set-rollout refuses it before any prompt or further request.
+  describe('secrets', () => {
+    const requests: string[] = []
+    const onRequest = ({request}: {request: Request}) => {
+      requests.push(new URL(request.url).pathname)
+    }
+
+    let savedStdin: PropertyDescriptor | undefined
+    let savedStdoutTty: PropertyDescriptor | undefined
+    const fakeTty = () => {
+      savedStdin = Object.getOwnPropertyDescriptor(process, 'stdin')
+      const input = new PassThrough() as {isTTY?: boolean; setRawMode?: () => void} & PassThrough
+      input.isTTY = true
+      input.setRawMode = () => {}
+      Object.defineProperty(process, 'stdin', {configurable: true, value: input})
+      savedStdoutTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+      Object.defineProperty(process.stdout, 'isTTY', {configurable: true, value: true, writable: true})
+    }
+
+    before(() => {
+      setupTestAuth()
+      server.listen()
+      server.events.on('request:start', onRequest)
+    })
+    beforeEach(() => {
+      requests.length = 0
+      server.use(
+        http.post(`${getApiBase()}/api/v1/metadata/list`, () =>
+          HttpResponse.json({
+            json: {configs: [{key: 'db.password', type: 'secret', valueType: 'string', version: 'v1'}]},
+          }),
+        ),
+      )
+    })
+    afterEach(() => {
+      if (savedStdin) Object.defineProperty(process, 'stdin', savedStdin)
+      savedStdin = undefined
+      if (savedStdoutTty) Object.defineProperty(process.stdout, 'isTTY', savedStdoutTty)
+      else delete (process.stdout as {isTTY?: boolean}).isTTY
+      savedStdoutTty = undefined
+      server.resetHandlers()
+      resetClientCache()
+      flagsUpdateCapture.body = null
+    })
+    after(() => {
+      server.events.removeListener('request:start', onRequest)
+      server.close()
+      cleanupTestAuth()
+    })
+
+    const REFUSAL = 'secrets cannot have rollouts (no weighted values in secrets/, spec decision 24)'
+
+    test
+      .stdout()
+      .stderr()
+      .command(['set-rollout', 'db.password', '--environment=Development', '--true-percent=25', '--confirm'])
+      .catch((error) => {
+        expect(error.message).to.contain(REFUSAL)
+      })
+      .it('refuses a secret before any further request', () => {
+        expect(requests).to.deep.equal(['/api/v1/metadata/list'])
+        expect(flagsUpdateCapture.body).to.equal(null)
+      })
+
+    test
+      .stdout()
+      .stderr()
+      .do(() => fakeTty())
+      .command(['set-rollout', 'db.password', '--true-percent=25'])
+      .catch((error) => {
+        expect(error.message).to.contain(REFUSAL)
+      })
+      .it('refuses a secret before prompting', (ctx) => {
+        expect(requests).to.deep.equal(['/api/v1/metadata/list'])
+        expect(ctx.stdout).to.not.match(/environment|percent|\?/i)
       })
   })
 })

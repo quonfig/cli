@@ -8,6 +8,7 @@ const exampleFF = 'feature-flag.integer'
 const exampleLL = 'log-level.reforge.views.index'
 const exampleSegment = 'segment-with-and-conditions'
 const exampleConfig = 'my-string-list-key'
+const exampleSecret = 'stripe.api-key'
 
 describe('list', () => {
   before(() => {
@@ -88,5 +89,39 @@ describe('list', () => {
     .command(['flag:list'])
     .it('supports `flag list` alias', (ctx) => {
       expect(ctx.stdout).to.contain(exampleFF)
+    })
+
+  // qfg-mol-hle PR 5 (M1): secrets are their own type filter.
+  test
+    .stdout()
+    .command(['list', '--secrets'])
+    .it('--secrets filter lists only secrets, with their type', (ctx) => {
+      expect(ctx.stdout).to.contain(exampleSecret)
+      expect(ctx.stdout).to.match(/stripe\.api-key\s+secret\s/)
+      expect(ctx.stdout).to.not.contain(exampleFF)
+      expect(ctx.stdout).to.not.contain(exampleLL)
+      expect(ctx.stdout).to.not.contain(exampleSegment)
+      expect(ctx.stdout).to.not.contain(exampleConfig)
+    })
+
+  test
+    .stdout()
+    .command(['list', '--configs'])
+    .it('--configs does not list secrets', (ctx) => {
+      expect(ctx.stdout).to.not.contain(exampleSecret)
+    })
+
+  test
+    .stdout()
+    .command(['list', '--secrets', '--configs', '--json'])
+    .it('--secrets combines with other filters in --json', (ctx) => {
+      expect(JSON.parse(ctx.stdout).keys).to.have.members([exampleSecret, exampleConfig])
+    })
+
+  test
+    .stdout()
+    .command(['list'])
+    .it('lists secrets by default', (ctx) => {
+      expect(ctx.stdout).to.contain(exampleSecret)
     })
 })
