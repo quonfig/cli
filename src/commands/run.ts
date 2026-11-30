@@ -258,7 +258,8 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
     // A failure fails the run before spawn; ciphertext is never exported.
     if (!providedBy && !decryptWith && isQf1Row(config)) {
       const read = readQf1(key, value, process.env)
-      if (!read.ok) throw new Error(read.message.slice(key.length + 2))
+      // The caller prefixes the key itself (`<key>: <reason>`).
+      if (!read.ok) throw new Error(read.detail)
       return read.plaintext
     }
 
@@ -336,6 +337,10 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
       // 13.2), so a secret is decrypted here from the raw match, which never
       // decrypts, and never handed on as ciphertext (plan 3.5, Q11).
       const raw = quonfig.getRawMatch(spec.configKey)?.config
+      // rawConfig and getRawMatch are public in the pinned @quonfig/node
+      // (^1.10.0; covered by the Mode A tests). The cast is only because
+      // sdk-node's ConfigTypeString union has no `secret` member yet; a
+      // secret entry it stores still carries type "secret" at run time.
       if (quonfig.rawConfig(spec.configKey)?.type === ('secret' as never) || (raw && isQf1Row(raw))) {
         const read = readQf1(spec.configKey, raw?.value, process.env)
         if (read.ok) resolved[spec.varName] = read.plaintext

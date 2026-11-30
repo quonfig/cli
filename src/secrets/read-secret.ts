@@ -25,7 +25,16 @@ export function isQf1Row(row: ClassifiableRow): boolean {
 }
 
 export type Qf1Read =
-  | {code: string; keyFingerprint?: string; keyset?: string; message: string; ok: false}
+  | {
+      code: string
+      /** The reason alone, `qf1 <class>: ...`, for callers that name the key themselves. */
+      detail: string
+      keyFingerprint?: string
+      keyset?: string
+      /** `<key>: ` + detail (plan 3.6). */
+      message: string
+      ok: false
+    }
   | {keyFingerprint: string; keyset: string; ok: true; plaintext: string}
 
 /** Where a qf1 string says it is encrypted to, or nothing for a value that does not parse. */
@@ -44,7 +53,8 @@ function target(value: string): {keyFingerprint?: string; keyset?: string} {
  */
 export function readQf1(key: string, value: unknown, env: EnvLookup): Qf1Read {
   if (typeof value !== 'string') {
-    return {code: 'malformed', message: `${key}: qf1 malformed: the secret value is not a string`, ok: false}
+    const detail = 'qf1 malformed: the secret value is not a string'
+    return {code: 'malformed', detail, message: `${key}: ${detail}`, ok: false}
   }
 
   try {
@@ -53,7 +63,7 @@ export function readQf1(key: string, value: unknown, env: EnvLookup): Qf1Read {
     return {keyFingerprint: keyFingerprint!, keyset: keyset!, ok: true, plaintext}
   } catch (error) {
     if (!(error instanceof Qf1Error)) throw error
-    return {...target(value), code: error.code, message: `${key}: ${error.message}`, ok: false}
+    return {...target(value), code: error.code, detail: error.message, message: `${key}: ${error.message}`, ok: false}
   }
 }
 

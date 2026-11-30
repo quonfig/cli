@@ -254,6 +254,28 @@ describe('qf1 secret reads (qfg-mol-hle PR 4)', function () {
       .it('a secret without its keyset fails before spawn with the keyset_missing text')
 
     test
+      .do(() => resetReadState([{...rows.secret, key: 'odd: key'}]))
+      .env({[KEYSET]: undefined})
+      .stdout()
+      .stderr()
+      .command([
+        'run',
+        '--env=DB=odd: key',
+        '--environment=production',
+        '--',
+        process.execPath,
+        '-e',
+        'process.exit(9)',
+      ])
+      .catch((error) => {
+        expect(childExit(error)).to.equal(undefined)
+        expect(error.message).to.include(
+          `  - odd: key: qf1 keyset_missing: value is encrypted to ${KEYSET} fingerprint ${key.fingerprint}; this machine has no ${KEYSET}`,
+        )
+      })
+      .it('a key containing ": " gets the right per-key reason (Mode B)')
+
+    test
       .env({[KEYSET]: undefined})
       .stdout()
       .stderr()

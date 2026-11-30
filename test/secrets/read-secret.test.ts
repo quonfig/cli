@@ -50,6 +50,19 @@ describe('qf1 reads (qfg-mol-hle PR 4)', () => {
       )
     })
 
+    it('returns the reason without the key too, for any key (one with ": " in it, a very long one)', () => {
+      for (const k of ['a: b', 'x'.repeat(5000), 'db.password']) {
+        const r = readQf1(k, value, {}) as {detail: string; message: string}
+        const detail = `qf1 keyset_missing: value is encrypted to QUONFIG_KEYSET_PROD fingerprint ${prod.fingerprint}; this machine has no QUONFIG_KEYSET_PROD`
+        expect(r.detail).to.equal(detail)
+        expect(r.message).to.equal(`${k}: ${detail}`)
+      }
+
+      const malformed = readQf1('a: b', 42, {}) as {detail: string; message: string}
+      expect(malformed.detail).to.equal('qf1 malformed: the secret value is not a string')
+      expect(malformed.message).to.equal(`a: b: ${malformed.detail}`)
+    })
+
     it('key_not_held lists the fingerprints held', () => {
       const r = readQf1('db.password', value, {QUONFIG_KEYSET_PROD: other.privateEntry}) as {message: string}
       expect(r.message).to.equal(
