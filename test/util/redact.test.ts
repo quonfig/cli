@@ -66,4 +66,10 @@ describe('redact helper (qfg-38lp)', () => {
     // ciphertext is not plaintext; it stays
     expect(scrubbed).to.contain('a--b--c')
   })
+
+  it('a qf1 value is scrubbed as encrypted (left as ciphertext), not hashed as confidential plaintext (qfg-mol-hle PR 4)', () => {
+    const qf1 = 'qf1:QUONFIG_KEYSET:0a1b2c3d:AAAA'
+    const doc = {default: {rules: [{value: {confidential: true, type: 'string', value: qf1}}]}}
+    expect(scrubConfidentialValues(doc)).to.deep.equal(doc)
+  })
 })
