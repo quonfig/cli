@@ -15,6 +15,7 @@ import * as qf1 from '../../src/secrets/qf1.js'
 
 const PUBLIC_EXPORTS = [
   'FINGERPRINT_RE',
+  'KEYSET_NAME_PATTERN_TEXT',
   'KEYSET_NAME_RE',
   'PRIVATE_KEY_PREFIX',
   'PUBLIC_KEY_PREFIX',
@@ -24,6 +25,7 @@ const PUBLIC_EXPORTS = [
   'fingerprint',
   'formatPrivateKeyEntry',
   'formatPublicKeyEntry',
+  'invalidKeysetNameText',
   'isQf1String',
   'keysetFingerprints',
   'mintKeypair',
@@ -32,6 +34,7 @@ const PUBLIC_EXPORTS = [
   'parsePublicKeyEntry',
   'parseQf1',
   'publicKeyFromPrivate',
+  'shownKeysetName',
 ]
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')

@@ -36,10 +36,33 @@ import {
   fingerprintOf,
   parsePublicKeyEntry as parsePublicKeyEntryKeyless,
   parseQf1Structure,
-  quoteUntrustedName,
 } from '../verify/secrets.js'
 
 export {FINGERPRINT_RE, KEYSET_NAME_RE, PUBLIC_KEY_PREFIX} from '../verify/secrets.js'
+
+// ── Keyset names in error texts (cross-SDK rule) ─────────────────────────
+
+/**
+ * The spec 2 pattern exactly as the spec writes it, for messages only. The
+ * matching regex (KEYSET_NAME_RE) is lint-rewritten to `(?:_[\dA-Z]+)*`.
+ */
+export const KEYSET_NAME_PATTERN_TEXT = '^QUONFIG_KEYSET(_[A-Z0-9]+)*$'
+
+const MAX_KEYSET_NAME_SHOWN = 64
+
+/** The text for a name that fails spec 2: its length and the pattern, never the name itself. */
+export function invalidKeysetNameText(name: string): string {
+  return `keyset name (${name.length} characters) does not match ${KEYSET_NAME_PATTERN_TEXT}`
+}
+
+/**
+ * A keyset name as any message shows it: a valid name cut to 64 characters
+ * plus `...`; an invalid one is never echoed, only its length.
+ */
+export function shownKeysetName(name: string): string {
+  if (!KEYSET_NAME_RE.test(name)) return `a keyset name of ${name.length} characters`
+  return name.length > MAX_KEYSET_NAME_SHOWN ? `${name.slice(0, MAX_KEYSET_NAME_SHOWN)}...` : name
+}
 
 // ── Constants (spec 5.1, 6.1) ────────────────────────────────────────────
 
@@ -260,15 +283,16 @@ export function parseKeysetEnvWith(
   keyset: string,
   value: string | undefined,
 ): Map<string, HeldKey> {
+  const shown = shownKeysetName(keyset)
   if (value === undefined || value === null) {
-    return fail('keyset_missing', `this machine has no ${keyset}`, {keyset})
+    return fail('keyset_missing', `this machine has no ${shown}`, {keyset})
   }
 
   const entries = String(value)
     .split(',')
     .map((piece) => piece.replaceAll(ENV_STRIP_RE, ''))
     .filter((piece) => piece.length > 0)
-  if (entries.length === 0) return fail('keyset_missing', `${keyset} is set but holds no keys`, {keyset})
+  if (entries.length === 0) return fail('keyset_missing', `${shown} is set but holds no keys`, {keyset})
 
   const held = new Map<string, HeldKey>()
   for (const [index, entry] of entries.entries()) {
@@ -277,7 +301,7 @@ export function parseKeysetEnvWith(
       privateKey = parseEntry(entry)
     } catch (error) {
       if (!(error instanceof Qf1Error) || error.code !== 'invalid_key_entry') throw error
-      return fail('keyset_invalid', `${keyset} entry ${index + 1} is not a qf1 private key`, {
+      return fail('keyset_invalid', `${shown} entry ${index + 1} is not a qf1 private key`, {
         entry: index + 1,
         keyset,
       })
@@ -288,7 +312,7 @@ export function parseKeysetEnvWith(
     const existing = held.get(fp)
     if (existing) {
       if (Buffer.from(existing.publicKey).equals(publicKey)) continue // one key, written twice or clamp-equivalent
-      return fail('keyset_invalid', `${keyset} holds two different keys with fingerprint ${fp}`, {
+      return fail('keyset_invalid', `${shown} holds two different keys with fingerprint ${fp}`, {
         fingerprint: fp,
         keyset,
       })
@@ -316,7 +340,16 @@ export type Qf1Parsed = {
  */
 export function parseQf1(value: string): Qf1Parsed {
   const parsed = parseQf1Structure(value)
-  if (!parsed.ok) return fail(parsed.errorClass, parsed.reason)
+  if (!parsed.ok) {
+    // The structure parser (shared with the push hook) quotes the name; a
+    // reader never echoes an invalid name (cross-SDK error-text rule).
+    if (parsed.errorClass === 'invalid_keyset_name') {
+      return fail('invalid_keyset_name', invalidKeysetNameText(value.split(':')[1] ?? ''))
+    }
+
+    return fail(parsed.errorClass, parsed.reason)
+  }
+
   const {aad, ciphertextAndTag, ephemeralPublicKey, fingerprint, keyset} = parsed
   return {aad, ciphertextAndTag, ephemeralPublicKey, fingerprint, keyset}
 }
@@ -383,10 +416,7 @@ export function checkWriterKeysetName(keyset: unknown): asserts keyset is string
   }
 
   if (!KEYSET_NAME_RE.test(keyset)) {
-    throw new Qf1Error(
-      'invalid_keyset_name',
-      `keyset name ${quoteUntrustedName(keyset)} does not match ${KEYSET_NAME_RE.source}`,
-    )
+    throw new Qf1Error('invalid_keyset_name', invalidKeysetNameText(keyset))
   }
 }
 
@@ -476,6 +506,7 @@ export function decrypt(value: string, env: EnvLookup = process.env): string {
   const parsed = parseQf1(value)
   const {aad, ciphertextAndTag, ephemeralPublicKey, keyset} = parsed
   const fp = parsed.fingerprint
+  const shown = shownKeysetName(keyset)
   // 2. the one env var (own property only), parsed per 6.2 (keyset_missing, keyset_invalid)
   const raw = Object.hasOwn(env, keyset) ? env[keyset] : undefined
   let held: Map<string, HeldKey>
@@ -483,14 +514,10 @@ export function decrypt(value: string, env: EnvLookup = process.env): string {
     held = parseKeysetEnv(keyset, raw)
   } catch (error) {
     if (error instanceof Qf1Error && error.code === 'keyset_missing') {
-      return fail(
-        'keyset_missing',
-        `value is encrypted to ${keyset} fingerprint ${fp}; this machine has no ${keyset}`,
-        {
-          fingerprint: fp,
-          keyset,
-        },
-      )
+      return fail('keyset_missing', `value is encrypted to ${shown} fingerprint ${fp}; this machine has no ${shown}`, {
+        fingerprint: fp,
+        keyset,
+      })
     }
 
     throw error
@@ -502,7 +529,7 @@ export function decrypt(value: string, env: EnvLookup = process.env): string {
     const heldFps = [...held.keys()].sort()
     return fail(
       'key_not_held',
-      `value is encrypted to ${keyset} fingerprint ${fp}; this machine holds ${keyset} fingerprints [${heldFps.join(', ')}]`,
+      `value is encrypted to ${shown} fingerprint ${fp}; this machine holds ${shown} fingerprints [${heldFps.join(', ')}]`,
       {fingerprint: fp, held: heldFps, keyset},
     )
   }
@@ -510,7 +537,7 @@ export function decrypt(value: string, env: EnvLookup = process.env): string {
   // 4. shared secret (invalid_ephemeral_key)
   const sharedSecret = x25519(key.privateKey, ephemeralPublicKey)
   if (isAllZero(sharedSecret)) {
-    return fail('invalid_ephemeral_key', `the ephemeral key of a ${keyset} fingerprint ${fp} value is of small order`, {
+    return fail('invalid_ephemeral_key', `the ephemeral key of a ${shown} fingerprint ${fp} value is of small order`, {
       fingerprint: fp,
       keyset,
     })
@@ -526,14 +553,14 @@ export function decrypt(value: string, env: EnvLookup = process.env): string {
   try {
     plaintextBytes = Buffer.concat([decipher.update(ciphertextAndTag.subarray(0, tagStart)), decipher.final()])
   } catch {
-    return fail('decrypt_failed', `authentication failed for ${keyset} fingerprint ${fp}`, {fingerprint: fp, keyset})
+    return fail('decrypt_failed', `authentication failed for ${shown} fingerprint ${fp}`, {fingerprint: fp, keyset})
   }
 
   // 7. strict UTF-8; a leading U+FEFF is part of the value (decrypt_failed)
   try {
     return new TextDecoder('utf8', {fatal: true, ignoreBOM: true}).decode(plaintextBytes)
   } catch {
-    return fail('decrypt_failed', `the ${keyset} fingerprint ${fp} plaintext is not valid UTF-8`, {
+    return fail('decrypt_failed', `the ${shown} fingerprint ${fp} plaintext is not valid UTF-8`, {
       fingerprint: fp,
       keyset,
     })

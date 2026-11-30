@@ -26,6 +26,7 @@ import {
   pushPlan,
   readabilityNote,
 } from '../secrets/secret-command.js'
+import {shownKeysetName} from '../secrets/qf1.js'
 import {checkSecretCreatable, planSecretCreate} from '../secrets/secret-write-flow.js'
 import getKeyset from '../ui/get-keyset.js'
 import getString from '../ui/get-string.js'
@@ -701,7 +702,7 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
           scope: 'default',
           value: jsonValue(plan),
         },
-        line: `${checkmark} Created secret: ${key} on ${plan.choice.keyset} (key ${plan.choice.fingerprint}) ${redactedDisplay(plan.redacted)}${this.targetSuffix()}`,
+        line: `${checkmark} Created secret: ${key} on ${shownKeysetName(plan.choice.keyset)} (key ${plan.choice.fingerprint}) ${redactedDisplay(plan.redacted)}${this.targetSuffix()}`,
         notices: notices.filter(Boolean),
       }
     } catch (error) {

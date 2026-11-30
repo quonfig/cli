@@ -13,7 +13,7 @@ import type {SecretWritePlan} from './secret-write-flow.js'
 import {writeStoredConfigToWorkspace} from '../util/local-config-writer.js'
 import {redactedDisplay} from '../util/redact.js'
 import {KeysetChoiceError} from './choose-keyset.js'
-import {Qf1Error} from './qf1.js'
+import {Qf1Error, shownKeysetName} from './qf1.js'
 import {SecretDocumentError} from './secret-doc.js'
 import {SecretRefusal} from './secret-write-flow.js'
 import {localKeysetStatus} from './workspace-keysets.js'
@@ -58,7 +58,7 @@ export const twinNotice = (twin: string): string =>
 
 /** `[encrypted *****3fa9c, 51 chars, ends …a1b2] on QUONFIG_KEYSET_PROD (key 9c1e2f3a)` */
 export const encryptedPhrase = (plan: SecretWritePlan): string =>
-  `${redactedDisplay(plan.redacted)} on ${plan.choice.keyset} (key ${plan.choice.fingerprint})`
+  `${redactedDisplay(plan.redacted)} on ${shownKeysetName(plan.choice.keyset)} (key ${plan.choice.fingerprint})`
 
 /**
  * Whether this machine can read values on the keyset just written (stderr,
@@ -70,16 +70,17 @@ export function readabilityNote(
 ): string | undefined {
   const local = localKeysetStatus(choice.keyset, choice.fingerprint, env)
   const expected = 'That is expected: writing needs no private key.'
+  const name = shownKeysetName(choice.keyset)
   switch (local.status) {
     case 'reads-write-key':
       return undefined
     case 'holds-other-keys':
-      return `This machine has ${choice.keyset} but not key ${choice.fingerprint}, so it cannot read this value. ${expected}`
+      return `This machine has ${name} but not key ${choice.fingerprint}, so it cannot read this value. ${expected}`
     case 'invalid':
       // A malformed env var is a problem to fix, not the expected state.
-      return `${choice.keyset} on this machine is malformed${local.entry === undefined ? '' : ` (entry ${local.entry})`}, so this machine cannot read this value; fix or remove it (writing needs no private key).`
+      return `${name} on this machine is malformed${local.entry === undefined ? '' : ` (entry ${local.entry})`}, so this machine cannot read this value; fix or remove it (writing needs no private key).`
     default:
-      return `This machine cannot read ${choice.keyset} values (no ${choice.keyset} here). ${expected}`
+      return `This machine cannot read ${name} values (no ${name} here). ${expected}`
   }
 }
 

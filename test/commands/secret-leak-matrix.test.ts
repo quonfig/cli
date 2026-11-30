@@ -9,6 +9,7 @@ import {confidentialOverridePlaintext, server as infoServer} from '../responses/
 import {server as setDefaultServer} from '../responses/set-default.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import * as qf1Writes from './secret-write-fixtures.js'
+import * as qf1Reads from './secret-read-fixtures.js'
 
 /**
  * Secret leak matrix (qfg-r3a47, from the qfg-38lp QA script).
@@ -39,7 +40,13 @@ const MODES: Array<{label: string; flags: string[]}> = [
 
 type Row = {
   argv: string[]
-  /** The command must fail (a refusal); its error message is checked too. */
+  /**
+   * qf1 ciphertext: never in text or --json output. --verbose request logs
+   * keep ciphertext as they do for decryptWith values (plan R14): it is not
+   * the secret.
+   */
+  ciphertext?: string
+  /** The command must fail (a refusal, or `qfg run`'s child-exit marker under NODE_ENV=test); its error message is checked too. */
   fails?: boolean
   label: string
   sentinels: string[]
@@ -212,6 +219,41 @@ const QF1_ROWS: Row[] = [
   })),
 ]
 
+/** qf1 reads (qfg-mol-hle PR 4): neither the plaintext nor the ciphertext is ever printed. */
+const qf1Info = () => {
+  qf1Reads.resetReadState()
+  qf1Reads.state.documents = {'db.password': {...qf1Reads.secretDocument('db.password'), commitSha: 'a'.repeat(40)}}
+}
+
+const QF1_READ_ROWS: Row[] = [
+  {
+    argv: ['get', 'db.password', '--environment=production'],
+    label: 'get on a qf1 secret',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+  },
+  {
+    argv: ['get', 'prefix.only', '--environment=production'],
+    label: 'get on a qf1-prefixed value',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+  },
+  {
+    argv: ['info', 'db.password', '--exclude-evaluations'],
+    label: 'info on a qf1 secret',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+    setup: qf1Info,
+  },
+  {
+    argv: ['run', '--env=DB=db.password', '--environment=production', '--', process.execPath, '-e', ''],
+    fails: true,
+    label: 'run on a qf1 secret (the child prints nothing)',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+  },
+]
+
 const GROUPS: Array<{
   after?: () => void
   env: Record<string, string | undefined>
@@ -225,6 +267,18 @@ const GROUPS: Array<{
     name: 'qf1 secret writes',
     rows: QF1_ROWS,
     server: qf1Writes.server,
+  },
+  {
+    env: {[qf1Reads.KEYSET]: qf1Reads.key.privateEntry},
+    name: 'qf1 reads, key held',
+    rows: QF1_READ_ROWS,
+    server: qf1Reads.server,
+  },
+  {
+    env: {[qf1Reads.KEYSET]: undefined},
+    name: 'qf1 reads, key not held',
+    rows: QF1_READ_ROWS,
+    server: qf1Reads.server,
   },
   {
     env: {QUONFIG_INTEGRATION_TEST_ENCRYPTION_KEY: ENCRYPTION_KEY},
@@ -361,6 +415,7 @@ describe('secret leak matrix (qfg-r3a47)', () => {
             .env(group.env)
             .do(() => {
               thrown = undefined
+              if (group.server === qf1Reads.server) qf1Reads.resetReadState()
               row.setup?.()
             })
             .finally(() => row.teardown?.())
@@ -386,6 +441,10 @@ describe('secret leak matrix (qfg-r3a47)', () => {
               expect(sent, 'nothing writes decryptWith').to.not.match(/"decryptWith":"quonfig/)
               expect(qf1Writes.legacyWrites(), 'no per-family write route is used for a secret').to.deep.equal([])
               for (const push of qf1Writes.pushes()) expect(push.message).to.match(/^qfg: (create|set) secret /)
+            }
+
+            if (row.ciphertext && mode.label !== '--verbose') {
+              expect(output, 'the ciphertext is shown redacted, not as the value').to.not.contain(row.ciphertext)
             }
           })
         }

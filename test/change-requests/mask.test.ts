@@ -146,3 +146,36 @@ describe('change-request secret masking (qfg-5bjew.48)', () => {
     expect(maskFile(file(plain, plain)).before).to.equal(plain)
   })
 })
+
+describe('change-request masking of qf1 secrets (qfg-mol-hle PR 4)', () => {
+  const QF1_OLD = 'qf1:QUONFIG_KEYSET:0a1b2c3d:OLDCIPHERTEXTPAYLOADaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const QF1_NEW = 'qf1:QUONFIG_KEYSET:0a1b2c3d:NEWCIPHERTEXTPAYLOADbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  const secretText = (cipher: string) =>
+    JSON.stringify(
+      {
+        default: {
+          rules: [{criteria: [{operator: 'ALWAYS_TRUE'}], value: {confidential: true, type: 'string', value: cipher}}],
+        },
+        key: 'db.password',
+        type: 'secret',
+        valueType: 'string',
+      },
+      null,
+      2,
+    ) + '\n'
+
+  it('a qf1 value is masked as encrypted, never as confidential plaintext, and a change shows as changed', () => {
+    const text = renderShow(detail([file(secretText(QF1_OLD), secretText(QF1_NEW))])).join('\n')
+    expect(text).to.not.include('CIPHERTEXTPAYLOAD')
+    expect(text).to.not.match(/confidential \*{5}/)
+    expect(text).to.match(/^\s+- \s+"value": "\[encrypted]",?$/m)
+    expect(text).to.match(/^\s+\+ \s+"value": "\[encrypted, changed]",?$/m)
+  })
+
+  it('an unchanged qf1 value produces no diff line', () => {
+    const before = secretText(QF1_OLD)
+    const after = before.replace('"db.password"', '"db.password", "description": "x"')
+    const text = renderShow(detail([file(before, after)])).join('\n')
+    expect(text).to.not.match(/^\s+[+-].*encrypted/m)
+  })
+})

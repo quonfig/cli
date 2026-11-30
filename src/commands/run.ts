@@ -4,6 +4,8 @@ import {spawn} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 
 import {APICommand} from '../index.js'
+import {isQf1Row, readQf1} from '../secrets/read-secret.js'
+import {isQf1String} from '../secrets/qf1.js'
 import {decrypt} from '../util/encryption.js'
 import {getDeliveryUrl} from '../util/domain-urls.js'
 import getClient from '../util/get-client.js'
@@ -55,6 +57,11 @@ Auth / environment is BINARY:
   Mode A — QUONFIG_BACKEND_SDK_KEY set: env is encoded in the key.
            Setting --environment OR QUONFIG_ENVIRONMENT alongside is an error.
   Mode B — no SDK key: pass exactly one of --environment or QUONFIG_ENVIRONMENT.
+
+Secrets are decrypted on this machine with the private key in their keyset's
+env var (QUONFIG_KEYSET, QUONFIG_KEYSET_PROD, ...), in both modes. A secret
+this machine cannot decrypt fails the run before the child is spawned; the
+encrypted text is never passed on as the value.
 
 The flag separator '--' is REQUIRED between qfg flags and the child command.`
 
@@ -228,6 +235,70 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
     process.exit(exitCode)
   }
 
+  private async readViaSdk(quonfig: Quonfig, specs: RunEnvSpec[]): Promise<Record<string, string>> {
+    try {
+      await quonfig.init()
+    } catch (error) {
+      this.error(
+        `qfg run: failed to initialize Quonfig with QUONFIG_BACKEND_SDK_KEY: ${error instanceof Error ? error.message : String(error)}`,
+        {exit: 1},
+      )
+    }
+
+    const resolved: Record<string, string> = {}
+    const missing: string[] = []
+
+    const errors: string[] = []
+    for (const spec of specs) {
+      // sdk-node 1.10 returns a secret's raw qf1 text as its value (spec
+      // 13.2), so a secret is decrypted here from the raw match, which never
+      // decrypts, and never handed on as ciphertext (plan 3.5, Q11).
+      const raw = quonfig.getRawMatch(spec.configKey)?.config
+      // rawConfig and getRawMatch are public in the pinned @quonfig/node
+      // (^1.10.0; covered by the Mode A tests). The cast is only because
+      // sdk-node's ConfigTypeString union has no `secret` member yet; a
+      // secret entry it stores still carries type "secret" at run time.
+      // A secret with no matching rule has no raw match: it falls through to
+      // quonfig.get, which reports it as main does ("No value found ...").
+      if (raw && (quonfig.rawConfig(spec.configKey)?.type === ('secret' as never) || isQf1Row(raw))) {
+        const read = readQf1(spec.configKey, raw?.value, process.env)
+        if (read.ok) resolved[spec.varName] = read.plaintext
+        else errors.push(read.message)
+        continue
+      }
+
+      const value = quonfig.get(spec.configKey)
+      if (value === undefined || value === null) {
+        missing.push(spec.configKey)
+        continue
+      }
+
+      // Fail closed: a qf1 string is never exported as if it were the value.
+      if (isQf1String(value)) {
+        errors.push(`${spec.configKey}: qf1 malformed: the secret was not read as a secret`)
+        continue
+      }
+
+      resolved[spec.varName] = String(value)
+    }
+
+    if (errors.length > 0) {
+      this.error(
+        `qfg run: failed to resolve ${errors.length} config(s). Child not spawned.\n  - ${errors.join('\n  - ')}`,
+        {exit: 1},
+      )
+    }
+
+    if (missing.length > 0) {
+      this.error(
+        `qfg run: missing config key(s) in workspace (mode=sdk-key): ${missing.join(', ')}. Child not spawned.`,
+        {exit: 1},
+      )
+    }
+
+    return resolved
+  }
+
   /**
    * Resolve a single RawConfigWithDependencies into a stringified env value.
    * Mirrors the providedBy / decryptWith handling in commands/get.ts so the
@@ -248,6 +319,15 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
     }
 
     const decryptWith = config.dependencies?.find((d) => d.dependencyType === 'decryptWith')
+    // qf1 (plan 3.5): decrypted here with this machine's QUONFIG_KEYSET* key.
+    // A failure fails the run before spawn; ciphertext is never exported.
+    if (!providedBy && !decryptWith && isQf1Row(config)) {
+      const read = readQf1(key, value, process.env)
+      // The caller prefixes the key itself (`<key>: <reason>`).
+      if (!read.ok) throw new Error(read.detail)
+      return read.plaintext
+    }
+
     if (decryptWith?.config) {
       const encKeyConfig = decryptWith.config
       const keyProvided = encKeyConfig.dependencies?.find((d) => d.dependencyType === 'providedBy')
@@ -299,39 +379,21 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
       collectEvaluationSummaries: false,
       contextUploadMode: 'none',
       enableSSE: false,
+      // A one-shot read: no background polling outlives the resolution.
+      // (`fallbackPollEnabled`, not the deprecated `enablePolling`, which
+      // makes @quonfig/node 1.10 print a deprecation warning.)
+      fallbackPollEnabled: false,
       apiUrls: [getDeliveryUrl()],
     })
 
+    // Every value is read before the child is spawned, so the client is
+    // closed on every path once resolution ends: no timer or socket of it
+    // outlives the read.
     try {
-      await quonfig.init()
-    } catch (error) {
-      this.error(
-        `qfg run: failed to initialize Quonfig with QUONFIG_BACKEND_SDK_KEY: ${error instanceof Error ? error.message : String(error)}`,
-        {exit: 1},
-      )
+      return await this.readViaSdk(quonfig, specs)
+    } finally {
+      await quonfig.close().catch(() => {})
     }
-
-    const resolved: Record<string, string> = {}
-    const missing: string[] = []
-
-    for (const spec of specs) {
-      const value = quonfig.get(spec.configKey)
-      if (value === undefined || value === null) {
-        missing.push(spec.configKey)
-        continue
-      }
-
-      resolved[spec.varName] = String(value)
-    }
-
-    if (missing.length > 0) {
-      this.error(
-        `qfg run: missing config key(s) in workspace (mode=sdk-key): ${missing.join(', ')}. Child not spawned.`,
-        {exit: 1},
-      )
-    }
-
-    return resolved
   }
 
   private async resolveViaUserAuth(

@@ -27,6 +27,7 @@ export {
   type EnvLookup,
   FINGERPRINT_RE,
   type HeldKey,
+  KEYSET_NAME_PATTERN_TEXT,
   KEYSET_NAME_RE,
   type Keypair,
   PRIVATE_KEY_PREFIX,
@@ -39,12 +40,14 @@ export {
   fingerprint,
   formatPrivateKeyEntry,
   formatPublicKeyEntry,
+  invalidKeysetNameText,
   isQf1String,
   parseKeysetEnv,
   parsePrivateKeyEntry,
   parsePublicKeyEntry,
   parseQf1,
   publicKeyFromPrivate,
+  shownKeysetName,
 } from './qf1-internal.js'
 
 export type EncryptInput = {
