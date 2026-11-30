@@ -2514,8 +2514,10 @@ DESCRIPTION
   holding the JSON and JSON.parse it in your app. The CLI never prints a secret's
   plaintext; it shows the keyset, its key fingerprint and a redacted summary like
   [encrypted *****3fa9c, 51 chars, ends …a1b2]. Secrets cannot be proposed in a
-  change request yet, and a key still holding old-format encrypted values must be
-  moved with qfg secret migrate (coming) before it can be changed.
+  change request yet. A key holding old-format encrypted values cannot be changed
+  by this version of qfg: `qfg secret migrate` (in a later release) will move it
+  to secrets/; until then, change it once with qfg 0.13.0
+  (`npx @quonfig/cli@0.13.0 set-default <key> ...`).
   Rotate a secret without the value entering argv / shell history:
   pbpaste | qfg set-default stripe.api-key --environment production --secret --value-stdin --confirm
   qfg set-default stripe.api-key --environment production --secret --value-from-env STRIPE_API_KEY --confirm
@@ -2777,8 +2779,10 @@ DESCRIPTION
   holding the JSON and JSON.parse it in your app. The CLI never prints a secret's
   plaintext; it shows the keyset, its key fingerprint and a redacted summary like
   [encrypted *****3fa9c, 51 chars, ends …a1b2]. Secrets cannot be proposed in a
-  change request yet, and a key still holding old-format encrypted values must be
-  moved with qfg secret migrate (coming) before it can be changed.
+  change request yet. A key holding old-format encrypted values cannot be changed
+  by this version of qfg: `qfg secret migrate` (in a later release) will move it
+  to secrets/; until then, change it once with qfg 0.13.0
+  (`npx @quonfig/cli@0.13.0 set-default <key> ...`).
   Rotate a secret without the value entering argv / shell history:
   pbpaste | qfg set-default stripe.api-key --environment production --secret --value-stdin --confirm
   qfg set-default stripe.api-key --environment production --secret --value-from-env STRIPE_API_KEY --confirm

@@ -1,5 +1,6 @@
 import {expect, test} from '@oclif/test'
 
+import {oldFormatUncheckedRefusal} from '../../src/secrets/secret-write-flow.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {configsUpdateCapture, server} from '../responses/set-default.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
@@ -38,9 +39,7 @@ describe('set-default', () => {
       .stderr()
       .command(['set-default', 'robocop-secret', '--environment=Staging', '--confirm', `--value=${PLAINTEXT}`])
       .catch((error) => {
-        expect(error.message).to.equal(
-          'robocop-secret holds old-format encrypted values, which this version of qfg cannot change. `qfg secret migrate` (in a later release) will move them to secrets/; until then, change the value with qfg 0.13.0 or earlier (npm install -g @quonfig/cli@0.13.0).',
-        )
+        expect(error.message).to.equal(`Failed to change default: ${oldFormatUncheckedRefusal('robocop-secret')}`)
         expect(error.message).to.not.contain(PLAINTEXT)
       })
       .it(

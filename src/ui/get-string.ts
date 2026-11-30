@@ -5,6 +5,8 @@ import {ux} from '@oclif/core'
 export type PromptContext = {
   input?: NodeJS.ReadableStream
   output?: NodeJS.WritableStream
+  /** Aborts the prompt (see ui/prompt-interrupt.ts). */
+  signal?: AbortSignal
 }
 
 /**

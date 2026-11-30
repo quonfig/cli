@@ -7,6 +7,7 @@
 import {expect, test} from '@oclif/test'
 
 import {decrypt} from '../../src/secrets/qf1.js'
+import {oldFormatRefusal} from '../../src/secrets/secret-write-flow.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import {
@@ -27,8 +28,7 @@ import {
 } from './secret-write-fixtures.js'
 
 const PLAINTEXT = 'FAKE_SET_DEFAULT_secret_value_0077'
-const MIGRATE =
-  'db.password holds old-format encrypted values, which this version of qfg cannot change. `qfg secret migrate` (in a later release) will move them to secrets/; until then, change the value with qfg 0.13.0 or earlier (npm install -g @quonfig/cli@0.13.0).'
+const MIGRATE = oldFormatRefusal('db.password')
 
 const sentDoc = () => JSON.parse(pushes()[0].files[0].afterJson)
 const prodRules = () => sentDoc().environments.find((e: {id: string}) => e.id === 'production').rules
@@ -272,7 +272,7 @@ describe('set-default on a secret writes qf1 to secrets/ (qfg-mol-hle PR 3)', fu
     .stderr()
     .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`, '--confirm'])
     .catch((error) => {
-      expect(error.message).to.equal(MIGRATE)
+      expect(error.message).to.equal(`Failed to change default: ${MIGRATE}`)
       expect(pushes()).to.deep.equal([])
     })
     .it('an old-format (decryptWith) config is refused with the migrate pointer (Q6)')

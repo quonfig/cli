@@ -22,6 +22,7 @@ import {
   VALUE_ARGV_WARNING,
   encryptedPhrase,
   jsonValue,
+  checkSecretPlaintext,
   cleanupQuietly,
   knownSecretFailure,
   mirrorSecretToDisk,
@@ -31,11 +32,17 @@ import {
   twinNotice,
 } from '../secrets/secret-command.js'
 import {secretPath} from '../secrets/secret-doc.js'
-import {checkSecretUpdatable, oldFormatRefusal, planSecretUpdate} from '../secrets/secret-write-flow.js'
+import {
+  checkSecretUpdatable,
+  oldFormatRefusal,
+  oldFormatUncheckedRefusal,
+  planSecretUpdate,
+} from '../secrets/secret-write-flow.js'
 import getConfirmation, {confirmFlag} from '../ui/get-confirmation.js'
 import getEnvironment from '../ui/get-environment.js'
 import getKeyset from '../ui/get-keyset.js'
 import getString from '../ui/get-string.js'
+import {PromptInterrupted, interruptible} from '../ui/prompt-interrupt.js'
 import autocomplete from '../util/autocomplete.js'
 import {DURATION_FORMAT_HINT, isValidIsoDuration, parseDoubleValue, parseIntValue} from '../util/coerce.js'
 import {checkmark} from '../util/color.js'
@@ -110,8 +117,10 @@ Secrets are STRING-ONLY. To store a JSON secret, make it a string secret
 holding the JSON and JSON.parse it in your app. The CLI never prints a secret's
 plaintext; it shows the keyset, its key fingerprint and a redacted summary like
 [encrypted *****3fa9c, 51 chars, ends …a1b2]. Secrets cannot be proposed in a
-change request yet, and a key still holding old-format encrypted values must be
-moved with qfg secret migrate (coming) before it can be changed.
+change request yet. A key holding old-format encrypted values cannot be changed
+by this version of qfg: \`qfg secret migrate\` (in a later release) will move it
+to secrets/; until then, change it once with qfg 0.13.0
+(\`npx @quonfig/cli@0.13.0 set-default <key> ...\`).
 Rotate a secret without the value entering argv / shell history:
   pbpaste | qfg set-default stripe.api-key --environment production --secret --value-stdin --confirm
   qfg set-default stripe.api-key --environment production --secret --value-from-env STRIPE_API_KEY --confirm
@@ -183,8 +192,6 @@ To target specific organizations or users, write rules on their KEY
 
     const secret = parsedSecretFlags(flags)
     if (secret.selected && secret.keyNameGiven) return this.err(SECRET_KEY_NAME_ERROR)
-
-    if (secret.keyNameGiven && !secret.selected) notice(SECRET_KEY_NAME_NOTE)
 
     // qfg-5bjew.37: --propose / --cr <n> send the same document to
     // changeRequests.propose instead of the update route.
@@ -317,6 +324,8 @@ To target specific organizations or users, write rules on their KEY
     }
 
     if (secret.keyset !== undefined) return this.err('--keyset applies only to secrets')
+    // Only now is this known to be a non-secret write (a secret refuses the flag instead).
+    if (secret.keyNameGiven) notice(SECRET_KEY_NAME_NOTE)
 
     let proposeContext: ProposeContext | undefined
     if (proposeOptions) {
@@ -341,7 +350,9 @@ To target specific organizations or users, write rules on their KEY
     // values decide too (validator B1): an old-format value in either copy
     // refuses the write, and a confidential value in #n keeps it confidential.
     const baseValues = proposeContext?.inRequest ? valuesOf(currentConfig) : storedValues
-    if (baseValues.some((value) => value?.decryptWith)) return this.err(oldFormatRefusal(key), {key})
+    if (baseValues.some((value) => value?.decryptWith)) {
+      return this.err(`Failed to change default: ${oldFormatRefusal(key)}`, {key})
+    }
 
     let confidential = flags.confidential === true
     if (
@@ -567,7 +578,8 @@ To target specific organizations or users, write rules on their KEY
     secret: Secret
     value: string | undefined
   }): Promise<JsonObj | void> {
-    const fallbackText = mode === 'unlisted' ? `Could not find config named ${key}` : oldFormatRefusal(key)
+    const fallbackText =
+      mode === 'unlisted' ? `Could not find config named ${key}` : `Failed to change default: ${oldFormatRefusal(key)}`
     const refusal = this.secretFlagRefusal(flags, proposeOptions, secret)
     if (mode === 'explicit' && refusal) return this.err(refusal, {key})
 
@@ -579,10 +591,11 @@ To target specific organizations or users, write rules on their KEY
         error instanceof SecretCommandError ? error.message : redactToken(String((error as Error)?.message ?? error))
       if (mode !== 'explicit') {
         this.verboseLog('secrets', `workspace snapshot failed: ${why}`)
-        // N3: say the secrets/ lookup could not run (no token, URL or detail).
-        const unchecked =
-          mode === 'unlisted' ? ' (secrets/ could not be checked: qfg could not read the workspace repo)' : ''
-        return this.err(`${fallbackText}${unchecked}`, {key})
+        // N3 / D3: say the secrets/ lookup could not run (no token, URL or
+        // detail). For an old-format key a secrets/ copy may exist, so no
+        // old qfg is suggested: it would only change the ignored configs/ copy.
+        if (mode === 'old-format') return this.err(`Failed to change default: ${oldFormatUncheckedRefusal(key)}`, {key})
+        return this.err(`${fallbackText} (secrets/ could not be checked: qfg could not read the workspace repo)`, {key})
       }
 
       return this.err(`Failed to change default: could not read the workspace to write the secret: ${why}`, {key})
@@ -597,6 +610,7 @@ To target specific organizations or users, write rules on their KEY
       if (invalidUtf8) return this.err(INVALID_UTF8_INPUT, {key})
       return await this.writeSecretScope({flags, givenValue, key, secret, target})
     } catch (error) {
+      if (error instanceof PromptInterrupted) return this.error(error.message, {exit: 130})
       const known = knownSecretFailure(error)
       if (known === undefined) throw error
       return this.err(`Failed to change default: ${known}`, {key})
@@ -908,10 +922,13 @@ To target specific organizations or users, write rules on their KEY
     if (flags.value !== undefined) notice(VALUE_ARGV_WARNING)
     let plaintext = givenValue
     if (plaintext === undefined && isInteractive(flags)) {
-      plaintext = await getString({allowBlank: true, mask: true, message: 'Secret value (input is masked)'})
+      plaintext = await interruptible((context) =>
+        getString({allowBlank: true, context, mask: true, message: 'Secret value (input is masked)'}),
+      )
     }
 
     if (plaintext === undefined) return this.err('Value is required', {key})
+    checkSecretPlaintext(plaintext)
 
     const replaceTargeting = flags['replace-targeting']
     const plan = await planSecretUpdate({
@@ -921,7 +938,7 @@ To target specific organizations or users, write rules on their KEY
       interactive: isInteractive(flags),
       key,
       plaintext,
-      prompt: (options) => getKeyset(options),
+      prompt: (options) => interruptible((context) => getKeyset(options, context)),
       replaceTargeting,
       snapshot: target.snapshot,
     })
@@ -935,7 +952,7 @@ To target specific organizations or users, write rules on their KEY
       ? `Confirm: set ${key} in ${environment.name} to ${phrase} for EVERYONE${replaced > 0 ? `, deleting ${plural(replaced)}` : ''}?`
       : `Confirm: set the fallback for ${key} in ${environment.name} to ${phrase}?${plan.keptTargeting > 0 ? ` (${plural(plan.keptTargeting)} kept)` : ''}`
     const message = plan.movedNotice ? `${question} ${plan.movedNotice}` : question
-    if (!(await getConfirmation({flags, message}))) return
+    if (!(await interruptible((context) => getConfirmation({context, flags, message})))) return
 
     const commitSha = await pushPlan(plan, target)
     await mirrorSecretToDisk(this, key, (plan.files[0] as {afterJson: string}).afterJson, 'Update')

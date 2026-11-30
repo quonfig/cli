@@ -84,7 +84,9 @@ describe('set-default --cr reads the change request version of the key (qfg-mol-
     .stderr()
     .command(['set-default', KEY, '--environment=Development', `--value=${PLAINTEXT}`, '--cr=7'])
     .catch((error) => {
-      expect(error.message).to.match(new RegExp(`^${KEY.replaceAll('.', '\\.')} holds old-format encrypted values`))
+      expect(error.message).to.match(
+        new RegExp(`^Failed to change default: ${KEY.replaceAll('.', '\\.')} holds old-format encrypted values`),
+      )
       expect(error.message).to.not.contain(PLAINTEXT)
     })
     .it('old-format only in #7: refused, and the plaintext is never proposed', (ctx) => {

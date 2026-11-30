@@ -10,6 +10,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import {decrypt} from '../../src/secrets/qf1.js'
+import {oldFormatRefusal} from '../../src/secrets/secret-write-flow.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import {
@@ -36,10 +37,7 @@ import {
 
 const PLAINTEXT = 'FAKE_FIX_ROUND_secret_value_0099'
 const BOM = String.fromCodePoint(0xfe_ff)
-const oldFormat = (key: string) =>
-  `${key} holds old-format encrypted values, which this version of qfg cannot change. ` +
-  '`qfg secret migrate` (in a later release) will move them to secrets/; until then, change the value with ' +
-  'qfg 0.13.0 or earlier (npm install -g @quonfig/cli@0.13.0).'
+const oldFormat = (key: string) => `Failed to change default: ${oldFormatRefusal(key)}`
 
 const listedSecret = (files: Record<string, string> = {}) => {
   resetState()

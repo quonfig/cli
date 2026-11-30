@@ -37,8 +37,17 @@ export const LAST_OLD_FORMAT_WRITER = '0.13.0'
  */
 export const oldFormatRefusal = (key: string): string =>
   `${key} holds old-format encrypted values, which this version of qfg cannot change. ` +
-  '`qfg secret migrate` (in a later release) will move them to secrets/; until then, change the value with ' +
-  `qfg ${LAST_OLD_FORMAT_WRITER} or earlier (npm install -g @quonfig/cli@${LAST_OLD_FORMAT_WRITER}).`
+  '`qfg secret migrate` (in a later release) will move them to secrets/; until then, change the value once with ' +
+  `qfg ${LAST_OLD_FORMAT_WRITER}: \`npx @quonfig/cli@${LAST_OLD_FORMAT_WRITER} set-default ${key} ...\`.`
+
+/**
+ * The old-format refusal when the snapshot could not be read: a secrets/
+ * copy may exist, in which case an old qfg would only change the configs/
+ * copy current SDKs ignore, so no old qfg is suggested (validator D3).
+ */
+export const oldFormatUncheckedRefusal = (key: string): string =>
+  `${key} holds old-format encrypted values in configs/ (secrets/ could not be checked: qfg could not read the workspace repo), ` +
+  'so this qfg cannot tell whether a secrets/ copy exists; nothing was written. Fix access to the workspace repo and run the command again.'
 
 export type SecretRefusalCode = 'exists' | 'is_config' | 'keysets_invalid' | 'not_found' | 'old_format' | 'other_family'
 
@@ -214,6 +223,28 @@ function existingSecretText(snapshot: SnapshotView, key: string): string {
   }
 
   return text
+}
+
+/**
+ * Everything `create --secret` can refuse before it asks for the value: the
+ * key is free in every family, quonfig.json is usable and has a keyset, and a
+ * --keyset names a declared, writable keyset (validator D6).
+ */
+export async function checkSecretCreatable(input: {
+  flagKeyset?: string
+  key: string
+  snapshot: SnapshotView
+}): Promise<void> {
+  const existing = input.snapshot.findKey(input.key)[0]
+  if (existing) {
+    const named = existing.key === input.key ? '' : ` named ${existing.key}; keys are case-insensitive`
+    throw new SecretRefusal('exists', `${input.key} already exists (as a ${familyOf(existing.dir)}${named})`)
+  }
+
+  const keysets = usableKeysets(input.snapshot)
+  if (keysets.length === 0 || input.flagKeyset !== undefined) {
+    await chooseKeyset({flagKeyset: input.flagKeyset, interactive: false, keysets})
+  }
 }
 
 /**

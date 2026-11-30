@@ -16,7 +16,12 @@ import {
   serializeSecretDocument,
   setSecretScopeValue,
 } from '../../src/secrets/secret-doc.js'
-import {SecretRefusal, planSecretCreate, planSecretUpdate} from '../../src/secrets/secret-write-flow.js'
+import {
+  SecretRefusal,
+  oldFormatRefusal,
+  planSecretCreate,
+  planSecretUpdate,
+} from '../../src/secrets/secret-write-flow.js'
 import {type WorkspaceSnapshot, cloneWorkspaceSnapshot} from '../../src/secrets/workspace-snapshot.js'
 import {validateFileMap} from '../../src/verify/validate.js'
 import {bareWorkspaceRepo, configDoc, quonfigJson, testKey, tmpDir} from './plumbing-fixtures.js'
@@ -358,11 +363,7 @@ describe('secret write planning (qfg-mol-hle PR 3)', function () {
       })
       const base = {interactive: false, plaintext: PLAINTEXT, replaceTargeting: false, snapshot: snap}
       const cases: Array<[string, string, string]> = [
-        [
-          'legacy.secret',
-          'old_format',
-          'legacy.secret holds old-format encrypted values, which this version of qfg cannot change. `qfg secret migrate` (in a later release) will move them to secrets/; until then, change the value with qfg 0.13.0 or earlier (npm install -g @quonfig/cli@0.13.0).',
-        ],
+        ['legacy.secret', 'old_format', oldFormatRefusal('legacy.secret')],
         [
           'plain.config',
           'is_config',

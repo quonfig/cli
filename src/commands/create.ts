@@ -18,6 +18,7 @@ import {
   defaultCreateAccess,
   firstSecretNotice,
   jsonValue,
+  checkSecretPlaintext,
   cleanupQuietly,
   knownSecretFailure,
   mirrorSecretToDisk,
@@ -25,9 +26,11 @@ import {
   pushPlan,
   readabilityNote,
 } from '../secrets/secret-command.js'
-import {planSecretCreate} from '../secrets/secret-write-flow.js'
+import {checkSecretCreatable, planSecretCreate} from '../secrets/secret-write-flow.js'
 import getKeyset from '../ui/get-keyset.js'
+import getString from '../ui/get-string.js'
 import getValue from '../ui/get-value.js'
+import {PromptInterrupted, interruptible} from '../ui/prompt-interrupt.js'
 import {TYPE_MAPPING, coerceBool, coerceIntoType} from '../util/coerce.js'
 import {checkmark} from '../util/color.js'
 import {mapConfigValueToDto, mapValueTypeToString} from '../util/config-value-dto.js'
@@ -248,6 +251,11 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
       console.warn("Note: --confidential is implied when using --secret, so you don't need to specify both.")
     }
 
+    // A secret is a qf1 document in secrets/, written through the workspace
+    // push route; never configs/create, never decryptWith. Its value is
+    // asked for only after the refusals that do not need it (validator D6).
+    if (secret.selected) return this.createSecret(key, providedValue, {...flags, keyset: secret.keyset})
+
     let configValue: ConfigValue = {}
     let valueType: ConfigValueType = TYPE_MAPPING[type]
     // Set whenever the value must not be printed (secret or confidential).
@@ -291,10 +299,6 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
 
         configValue = parsedConfigValue[0]
         valueType = parsedConfigValue[1]
-
-        // A secret is a qf1 document in secrets/, written through the
-        // workspace push route; never configs/create, never decryptWith.
-        if (secret.selected) return this.createSecret(key, rawValue, {...flags, keyset: secret.keyset})
 
         if (flags.confidential) {
           redacted = redactedSummary({plaintext: rawValue})
@@ -629,13 +633,21 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
    */
   private async createSecret(
     key: string,
-    plaintext: string,
+    givenValue: string | undefined,
     flags: {interactive?: boolean; keyset?: string; profile?: string; workspace?: string},
   ): Promise<JsonObj | void> {
     const fail = (message: string) => this.err(`Failed to create secret: ${message}`, {key, phase: 'creation'})
-    let outcome: {error: string} | {json: JsonObj; notices: string[]; line: string}
+    if (givenValue === undefined && !isInteractive(flags)) {
+      return this.err(
+        'No value provided for the secret. Pass --value-stdin or --value-from-env=<VAR> (or --value=<value>) when running non-interactively.',
+        {key, phase: 'input'},
+      )
+    }
+
+    let outcome: {error: string} | {interrupted: true} | {json: JsonObj; line: string; notices: string[]}
     let access: string
     try {
+      if (givenValue !== undefined) checkSecretPlaintext(givenValue)
       access = await defaultCreateAccess(this)
     } catch (error) {
       return fail(secretFailure(error))
@@ -653,6 +665,13 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
     }
 
     try {
+      await checkSecretCreatable({flagKeyset: flags.keyset, key, snapshot: target.snapshot})
+      const plaintext =
+        givenValue ??
+        (await interruptible((context) =>
+          getString({allowBlank: true, context, mask: true, message: 'Secret value (input is masked)'}),
+        ))
+      checkSecretPlaintext(plaintext)
       const plan = await planSecretCreate({
         access,
         env: process.env,
@@ -660,7 +679,7 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
         interactive: isInteractive(flags),
         key,
         plaintext,
-        prompt: (options) => getKeyset(options),
+        prompt: (options) => interruptible((context) => getKeyset(options, context)),
         snapshot: target.snapshot,
       })
       const commitSha = await pushPlan(plan, target)
@@ -684,11 +703,12 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
         notices: notices.filter(Boolean),
       }
     } catch (error) {
-      outcome = {error: secretFailure(error)}
+      outcome = error instanceof PromptInterrupted ? {interrupted: true} : {error: secretFailure(error)}
     } finally {
       await cleanupQuietly(this, target.snapshot)
     }
 
+    if ('interrupted' in outcome) return this.error(new PromptInterrupted().message, {exit: 130})
     if ('error' in outcome) return fail(outcome.error)
     this.log(outcome.line)
     for (const text of outcome.notices) notice(text)

@@ -43,6 +43,15 @@ export const firstSecretNotice = (workspace: string): string =>
   `This is the first secret in ${workspace}. Backend SDKs read secrets only from a minimum version; ` +
   `an older SDK returns the encrypted text as the value. Versions: ${SECRETS_DOCS_URL}`
 
+/** Spec decision 39: a writer rejects, never replaces. U+FFFD in a secret is the trace of a replaced byte. */
+export const REPLACEMENT_CHAR_REFUSAL =
+  'the secret value contains U+FFFD, the replacement character (often what is left of input that was not valid UTF-8), so nothing was written. Pass the exact value as UTF-8.'
+
+/** Refuse a secret value that holds U+FFFD, from any source (--value, env, stdin, the prompt). */
+export function checkSecretPlaintext(plaintext: string): void {
+  if (plaintext.includes('\uFFFD')) throw new SecretCommandError(REPLACEMENT_CHAR_REFUSAL)
+}
+
 /** Q9: a key in both configs/ (old copy) and secrets/ was updated in secrets/ only. */
 export const twinNotice = (twin: string): string =>
   `Note: ${twin} (old format, read by SDKs older than the minimum version) was not changed.`
