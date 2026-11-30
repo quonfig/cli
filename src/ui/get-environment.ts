@@ -14,12 +14,15 @@ const getEnvironment = async ({
   flags,
   message,
   providedEnvironment,
+  signal,
 }: {
   allowDefaultEnvironment?: boolean
   command: APICommand
   flags: JsonObj
   message: string
   providedEnvironment: string | undefined
+  /** Cancels the environment prompt (see ui/prompt-interrupt.ts). */
+  signal?: AbortSignal
 }): Promise<Environment | undefined> => {
   if (!providedEnvironment && !isInteractive(flags)) {
     command.err("'environment' is required when interactive mode isn't available.")
@@ -60,6 +63,7 @@ const getEnvironment = async ({
 
   const selectedEnvironment = await autocomplete({
     message,
+    signal,
     source: environmentNames,
   })
 

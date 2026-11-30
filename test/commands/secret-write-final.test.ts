@@ -206,6 +206,64 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
       })
   })
 
+  describe('E2 and R1: the environment prompt is interruptible; stdin is left as it was', () => {
+    let before: string[]
+    beforeEach(() => {
+      before = snapshotDirs()
+    })
+
+    test
+      .do(() => {
+        listedSecret()
+        fakeTty('\u0003')
+      })
+      .finally(restoreTty)
+      .stdout()
+      .stderr()
+      .command(['set-default', 'db.password', `--value=${PLAINTEXT}`])
+      .catch((error) => expect((error as {oclif?: {exit?: number}}).oclif?.exit).to.equal(130))
+      .it('Ctrl-C at the environment prompt removes the snapshot and exits 130', () => {
+        expect(pushes()).to.deep.equal([])
+        expect(snapshotDirs()).to.deep.equal(before)
+      })
+
+    let flowing: boolean | null | undefined
+    test
+      .do(() => {
+        listedSecret()
+        setStdin('')
+      })
+      .stdout()
+      .stderr()
+      .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`, '--confirm'])
+      .do(() => {
+        flowing = (process.stdin as unknown as {readableFlowing: boolean | null}).readableFlowing
+      })
+      .finally(restoreStdin)
+      .it('with --confirm no prompt runs, so stdin is never read', () => {
+        expect(pushes()).to.have.length(1)
+        expect(flowing).to.equal(null)
+      })
+
+    let stdinPaused: boolean | undefined
+    test
+      .do(() => {
+        listedSecret()
+        fakeTty('y\r')
+      })
+      .stdout()
+      .stderr()
+      .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`])
+      .do(() => {
+        stdinPaused = (process.stdin as unknown as {isPaused: () => boolean}).isPaused()
+      })
+      .finally(restoreTty)
+      .it('after a prompted write, stdin is paused again (nothing keeps the process alive)', () => {
+        expect(pushes()).to.have.length(1)
+        expect(stdinPaused).to.equal(true)
+      })
+  })
+
   describe('D3, D4, D6: the old-format refusal', () => {
     const twinWithFailingSnapshot = () => {
       listedSecret({'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password'))})

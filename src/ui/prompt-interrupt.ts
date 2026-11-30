@@ -26,21 +26,35 @@ export async function interruptible<T>(
     if (String(chunk).includes('\u0003')) controller.abort()
   }
 
+  // Adding a 'data' listener starts reading the stream; remember how it was,
+  // so the stream is left exactly so (a paused stdin must not keep the
+  // process alive after the command is done).
+  const stream = input as {
+    isPaused?: () => boolean
+    isRaw?: boolean
+    isTTY?: boolean
+    pause?: () => void
+    setRawMode?: (on: boolean) => void
+  } & NodeJS.ReadableStream
+  const wasPaused = stream.isPaused?.() ?? true
+  const wasFlowing = (input as {readableFlowing?: boolean | null}).readableFlowing === true
+  const wasRaw = stream.isRaw
   input.on('data', onData)
   try {
-    return await run({signal: controller.signal})
+    const answer = await run({signal: controller.signal})
+    // A prompt that does not take a signal (autocomplete) resolves empty when cancelled.
+    if (controller.signal.aborted) throw new PromptInterrupted()
+    return answer
   } catch (error) {
     const name = (error as {name?: string})?.name
     if (controller.signal.aborted || name === 'AbortPromptError' || name === 'ExitPromptError') {
-      // Leave the terminal as it was and stop reading, so nothing keeps the process alive.
-      const tty = input as {isTTY?: boolean; pause?: () => void; setRawMode?: (on: boolean) => void}
-      if (tty.isTTY) tty.setRawMode?.(false)
-      tty.pause?.()
       throw new PromptInterrupted()
     }
 
     throw error
   } finally {
     input.off('data', onData)
+    if (stream.isTTY && wasRaw !== undefined && stream.isRaw !== wasRaw) stream.setRawMode?.(wasRaw)
+    if ((wasPaused || !wasFlowing) && stream.listenerCount('data') === 0) stream.pause?.()
   }
 }

@@ -991,7 +991,8 @@ FLAGS
                                 when the workspace has several and there is no current value to keep the keyset of
   --propose                     propose the change as a change request instead of applying it: NOT LIVE until someone
                                 with rights merges it (no --confirm needed)
-  --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext)
+  --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext; a value
+                                containing U+FFFD, the replacement character, cannot be stored)
   --secret-key-name=<value>     no longer used: secrets are encrypted to a keyset from quonfig.json (see --keyset)
   --title=<value>               change request title (with --propose; defaults to a summary of the change)
   --type=<option>               kind of item to create (required, except with --secret, which implies string)
@@ -2473,7 +2474,8 @@ FLAGS
                                 with rights merges it (no --confirm needed)
   --replace-targeting           set the value for EVERYONE: delete this environment's targeting rules instead of keeping
                                 them (they stay in git history)
-  --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext)
+  --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext; a value
+                                containing U+FFFD, the replacement character, cannot be stored)
   --secret-key-name=<value>     no longer used: secrets are encrypted to a keyset from quonfig.json (see --keyset)
   --title=<value>               change request title (with --propose; defaults to a summary of the change)
   --value=<value>               new default value (for secrets prefer --value-stdin / --value-from-env). An empty value
@@ -2738,7 +2740,8 @@ FLAGS
                                 with rights merges it (no --confirm needed)
   --replace-targeting           set the value for EVERYONE: delete this environment's targeting rules instead of keeping
                                 them (they stay in git history)
-  --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext)
+  --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext; a value
+                                containing U+FFFD, the replacement character, cannot be stored)
   --secret-key-name=<value>     no longer used: secrets are encrypted to a keyset from quonfig.json (see --keyset)
   --title=<value>               change request title (with --propose; defaults to a summary of the change)
   --value=<value>               new default value (for secrets prefer --value-stdin / --value-from-env). An empty value

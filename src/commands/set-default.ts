@@ -181,7 +181,9 @@ To target specific organizations or users, write rules on their KEY
     }),
     ...valueSourceFlags,
     ...confirmFlag,
-    ...secretFlags('encrypt the value of this item (string-only; the CLI never prints the plaintext)'),
+    ...secretFlags(
+      'encrypt the value of this item (string-only; the CLI never prints the plaintext; a value containing U+FFFD, the replacement character, cannot be stored)',
+    ),
     ...proposeFlags,
   }
 
@@ -910,12 +912,21 @@ To target specific organizations or users, write rules on their KEY
   }): Promise<JsonObj | void> {
     // Refuse what does not depend on the environment or the value before prompting for either (N7).
     await checkSecretUpdatable({flagKeyset: secret.keyset, key, snapshot: target.snapshot})
-    const environment = await getEnvironment({
-      command: this,
-      flags,
-      message: 'Which environment would you like to change the default for?',
-      providedEnvironment: flags.environment,
-    })
+    // The snapshot is open from here on: every prompt is interruptible so
+    // Ctrl-C still removes it (validator E2). Without a prompt, stdin is
+    // not touched at all (validator R1).
+    const pickEnvironment = (signal?: AbortSignal) =>
+      getEnvironment({
+        command: this,
+        flags,
+        message: 'Which environment would you like to change the default for?',
+        providedEnvironment: flags.environment,
+        signal,
+      })
+    const environment =
+      flags.environment === undefined
+        ? await interruptible(({signal}) => pickEnvironment(signal))
+        : await pickEnvironment()
     if (!environment) return
     const envName = environment.id === '' ? undefined : environment.name
 
@@ -952,7 +963,8 @@ To target specific organizations or users, write rules on their KEY
       ? `Confirm: set ${key} in ${environment.name} to ${phrase} for EVERYONE${replaced > 0 ? `, deleting ${plural(replaced)}` : ''}?`
       : `Confirm: set the fallback for ${key} in ${environment.name} to ${phrase}?${plan.keptTargeting > 0 ? ` (${plural(plan.keptTargeting)} kept)` : ''}`
     const message = plan.movedNotice ? `${question} ${plan.movedNotice}` : question
-    if (!(await interruptible((context) => getConfirmation({context, flags, message})))) return
+    // No prompt (and so no reading of stdin) when --confirm is given (validator R1).
+    if (!flags.confirm && !(await interruptible((context) => getConfirmation({context, flags, message})))) return
 
     const commitSha = await pushPlan(plan, target)
     await mirrorSecretToDisk(this, key, (plan.files[0] as {afterJson: string}).afterJson, 'Update')

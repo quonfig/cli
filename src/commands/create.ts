@@ -135,7 +135,9 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
       required: false,
     }),
     ...valueSourceFlags,
-    ...secretFlags('encrypt the value of this item (string-only; the CLI never prints the plaintext)'),
+    ...secretFlags(
+      'encrypt the value of this item (string-only; the CLI never prints the plaintext; a value containing U+FFFD, the replacement character, cannot be stored)',
+    ),
     ...proposeFlags,
   }
 
