@@ -172,7 +172,9 @@ script doesn't need to know which env it's running in.
 * [`qfg sdk-key create`](#qfg-sdk-key-create)
 * [`qfg sdk-key list`](#qfg-sdk-key-list)
 * [`qfg sdk-key revoke KEYID`](#qfg-sdk-key-revoke-keyid)
+* [`qfg secret create-keyset KEYSET`](#qfg-secret-create-keyset-keyset)
 * [`qfg secret migrate`](#qfg-secret-migrate)
+* [`qfg secret status`](#qfg-secret-status)
 * [`qfg serve`](#qfg-serve)
 * [`qfg set-default [NAME]`](#qfg-set-default-name)
 * [`qfg set-rollout [NAME]`](#qfg-set-rollout-name)
@@ -2405,6 +2407,55 @@ EXAMPLES
 
 _See code: [src/commands/sdk-key/revoke.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/sdk-key/revoke.ts)_
 
+## `qfg secret create-keyset KEYSET`
+
+Create a keyset: mint a key pair and add its public key to quonfig.json.
+
+```
+USAGE
+  $ qfg secret create-keyset KEYSET [--json] [--interactive] [--no-color] [--verbose] [-w <value>]
+
+ARGUMENTS
+  KEYSET  the keyset name, which is also the env var that will hold its private key (QUONFIG_KEYSET...)
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Create a keyset: mint a key pair and add its public key to quonfig.json.
+
+  The keyset name is also the name of the env var that holds its private key
+  on every runtime that reads its secrets. It matches
+  ^QUONFIG_KEYSET(_[A-Z0-9]+)*$, for example QUONFIG_KEYSET or
+  QUONFIG_KEYSET_PROD.
+
+  This mints a new X25519 key pair on this machine and writes ONE commit that
+  adds secrets.keysets.<KEYSET>.publicKeys = [<public key>] to quonfig.json.
+  Changing quonfig.json needs an admin of the workspace. It refuses a keyset
+  that already exists, and a quonfig.json not in the layout Quonfig writes
+  (two-space JSON), so that nothing but the new keyset changes.
+
+  Only after the commit has landed, it prints the private key entry
+  (qf1-priv-...) to stdout, once. Quonfig never stores it and the CLI does
+  not write it anywhere else, so store it in your secret manager right away
+  and set it as the value of the env var named after the keyset on each
+  runtime that must read these secrets. If the commit fails, no key is
+  printed. Writing secrets to the keyset needs only the public key.
+
+EXAMPLES
+  $ qfg secret create-keyset QUONFIG_KEYSET
+
+  $ qfg secret create-keyset QUONFIG_KEYSET_PROD --workspace acme/app
+
+  $ qfg secret create-keyset QUONFIG_KEYSET_PROD --json
+```
+
+_See code: [src/commands/secret/create-keyset.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/secret/create-keyset.ts)_
+
 ## `qfg secret migrate`
 
 Move old-format secrets to secrets/ (one-off, side by side).
@@ -2469,6 +2520,50 @@ EXAMPLES
 ```
 
 _See code: [src/commands/secret/migrate.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/secret/migrate.ts)_
+
+## `qfg secret status`
+
+Show the workspace's keysets, the keys this machine holds, and values per key.
+
+```
+USAGE
+  $ qfg secret status [--json] [--interactive] [--no-color] [--verbose] [-w <value>]
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Show the workspace's keysets, the keys this machine holds, and values per key.
+
+  For each keyset in quonfig.json (secrets.keysets), it lists the public keys
+  by fingerprint in order; the first is the write key, which new values are
+  encrypted to. For each key it says whether this machine's env var for the
+  keyset (the env var named after the keyset, for example QUONFIG_KEYSET_PROD)
+  holds the matching private key, and how many secrets/ values are encrypted
+  to it. When the env var is unset or cannot be parsed, it says so, naming
+  the bad entry by position only.
+
+  Values are counted from their qf1 header (keyset and key fingerprint);
+  nothing is decrypted. It flags values on a keyset or key that quonfig.json
+  does not list, values that are not valid qf1, and values not on the write
+  key, and counts the old-format (decryptWith) values still in configs/.
+
+  It never prints a private key, any part of an env var's value, or a secret
+  value, and it writes nothing.
+
+EXAMPLES
+  $ qfg secret status
+
+  $ qfg secret status --workspace acme/app
+
+  $ qfg secret status --json
+```
+
+_See code: [src/commands/secret/status.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/secret/status.ts)_
 
 ## `qfg serve`
 
