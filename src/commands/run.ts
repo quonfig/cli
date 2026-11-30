@@ -4,6 +4,7 @@ import {spawn} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 
 import {APICommand} from '../index.js'
+import {isQf1Row, readQf1} from '../secrets/read-secret.js'
 import {decrypt} from '../util/encryption.js'
 import {getDeliveryUrl} from '../util/domain-urls.js'
 import getClient from '../util/get-client.js'
@@ -55,6 +56,11 @@ Auth / environment is BINARY:
   Mode A — QUONFIG_BACKEND_SDK_KEY set: env is encoded in the key.
            Setting --environment OR QUONFIG_ENVIRONMENT alongside is an error.
   Mode B — no SDK key: pass exactly one of --environment or QUONFIG_ENVIRONMENT.
+
+Secrets are decrypted on this machine with the private key in their keyset's
+env var (QUONFIG_KEYSET, QUONFIG_KEYSET_PROD, ...), in both modes. A secret
+this machine cannot decrypt fails the run before the child is spawned; the
+encrypted text is never passed on as the value.
 
 The flag separator '--' is REQUIRED between qfg flags and the child command.`
 
@@ -248,6 +254,14 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
     }
 
     const decryptWith = config.dependencies?.find((d) => d.dependencyType === 'decryptWith')
+    // qf1 (plan 3.5): decrypted here with this machine's QUONFIG_KEYSET* key.
+    // A failure fails the run before spawn; ciphertext is never exported.
+    if (!providedBy && !decryptWith && isQf1Row(config)) {
+      const read = readQf1(key, value, process.env)
+      if (!read.ok) throw new Error(read.message.slice(key.length + 2))
+      return read.plaintext
+    }
+
     if (decryptWith?.config) {
       const encKeyConfig = decryptWith.config
       const keyProvided = encKeyConfig.dependencies?.find((d) => d.dependencyType === 'providedBy')
@@ -299,6 +313,8 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
       collectEvaluationSummaries: false,
       contextUploadMode: 'none',
       enableSSE: false,
+      // A one-shot read: no background polling outlives the resolution.
+      enablePolling: false,
       apiUrls: [getDeliveryUrl()],
     })
 
@@ -314,7 +330,19 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
     const resolved: Record<string, string> = {}
     const missing: string[] = []
 
+    const errors: string[] = []
     for (const spec of specs) {
+      // sdk-node 1.10 returns a secret's raw qf1 text as its value (spec
+      // 13.2), so a secret is decrypted here from the raw match, which never
+      // decrypts, and never handed on as ciphertext (plan 3.5, Q11).
+      const raw = quonfig.getRawMatch(spec.configKey)?.config
+      if (quonfig.rawConfig(spec.configKey)?.type === ('secret' as never) || (raw && isQf1Row(raw))) {
+        const read = readQf1(spec.configKey, raw?.value, process.env)
+        if (read.ok) resolved[spec.varName] = read.plaintext
+        else errors.push(read.message)
+        continue
+      }
+
       const value = quonfig.get(spec.configKey)
       if (value === undefined || value === null) {
         missing.push(spec.configKey)
@@ -322,6 +350,13 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
       }
 
       resolved[spec.varName] = String(value)
+    }
+
+    if (errors.length > 0) {
+      this.error(
+        `qfg run: failed to resolve ${errors.length} config(s). Child not spawned.\n  - ${errors.join('\n  - ')}`,
+        {exit: 1},
+      )
     }
 
     if (missing.length > 0) {
