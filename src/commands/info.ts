@@ -3,6 +3,9 @@ import {Flags} from '@oclif/core'
 import {type Environment, getEnvironments} from '../api/get-environments.js'
 import {APICommand} from '../index.js'
 import {JsonObj} from '../result.js'
+import {isQf1String} from '../secrets/qf1.js'
+import {qf1Summary, readQf1} from '../secrets/read-secret.js'
+import {openCommandSnapshot} from '../secrets/secret-command.js'
 import {redactedDisplay, redactedSummary} from '../util/redact.js'
 import autocomplete from '../util/autocomplete.js'
 import {getAppUrl} from '../util/domain-urls.js'
@@ -51,6 +54,7 @@ Related commands:
 
     interface ConfigMetadata {
       key: string
+      type?: string
     }
 
     interface ConfigMetadataResponse {
@@ -81,16 +85,31 @@ Related commands:
     // Fetch full config details
     const configRequest = await this.apiClient.post('/api/v1/metadata/getByKey', {workspaceId: this.workspaceId, key})
 
+    let fullConfig = (configRequest.ok ? configRequest.json : {}) as Record<string, unknown>
     if (!configRequest.ok) {
-      let errorMsg = configRequest.error?.error || `Failed to fetch config: ${configRequest.status}`
-      // Customize "Not found" to include the key name
-      if (errorMsg === 'Not found' || configRequest.status === 404) {
-        errorMsg = `Key ${key} not found`
-      }
-      return this.err(errorMsg, {error: errorMsg})
-    }
+      // A secret the server lists but metadata/getByKey does not serve (it
+      // does not search secrets/, plan Q2) is read from a workspace snapshot.
+      const listedAsSecret = configs.some((c) => c.key === key && c.type === 'secret')
+      const fromSnapshot =
+        configRequest.status === 404 && listedAsSecret ? await this.secretFromSnapshot(key, flags.workspace) : undefined
+      if (fromSnapshot && 'doc' in fromSnapshot) {
+        fullConfig = fromSnapshot.doc
+      } else {
+        let errorMsg = configRequest.error?.error || `Failed to fetch config: ${configRequest.status}`
+        // Customize "Not found" to include the key name
+        if (errorMsg === 'Not found' || configRequest.status === 404) {
+          errorMsg = `Key ${key} not found`
+        }
 
-    const fullConfig = configRequest.json as Record<string, unknown>
+        // A listed secret whose snapshot read failed says why, in one clause
+        // that carries no token or URL.
+        if (fromSnapshot) {
+          errorMsg += ` (it is listed as a secret, but secrets/${key}.json could not be read from a workspace snapshot: ${fromSnapshot.why})`
+        }
+
+        return this.err(errorMsg, {error: errorMsg})
+      }
+    }
 
     this.verboseLog('Full config:', fullConfig)
 
@@ -528,16 +547,10 @@ Related commands:
           const fallbackRule = envConfig.rules.find((r: unknown) => isCatchAllRule(r))
           const shownRule = fallbackRule ?? envConfig.rules[0]
           // qfg-38lp: a confidential (unencrypted) value is redacted, as in text mode.
+          // A qf1 value shows its redacted display too, never the ciphertext.
           const valueToShow =
-            shownRule.value?.confidential && !shownRule.value?.decryptWith
-              ? redactedDisplay(
-                  redactedSummary({
-                    plaintext:
-                      typeof shownRule.value.value === 'string'
-                        ? shownRule.value.value
-                        : JSON.stringify(shownRule.value.value),
-                  }),
-                )
+            (shownRule.value?.confidential && !shownRule.value?.decryptWith) || isQf1String(shownRule.value?.value)
+              ? this.redactedValue(shownRule.value)
               : shownRule.value.value
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           ;(json[envConfig.name] as any).value = valueToShow
@@ -558,7 +571,8 @@ Related commands:
               // Extract just the value without formatting; a confidential
               // override is redacted, never the plaintext (qfg-r3a47).
               const overrideValue =
-                overrideRule.value?.confidential && !overrideRule.value?.decryptWith
+                (overrideRule.value?.confidential && !overrideRule.value?.decryptWith) ||
+                isQf1String(overrideRule.value?.value)
                   ? this.redactedValue(overrideRule.value)
                   : overrideRule.value.value
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -580,9 +594,39 @@ Related commands:
     if (value.type === 'provided' || value.provided) return undefined
     const raw = value.value ?? value.string
     const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
+    // qf1 (plan 3.4): keyset and key fingerprint; length and tail only when
+    // this machine holds the key. Decrypted for that only, never shown.
+    // The read's message is not shown (info displays the error class only),
+    // so no key is passed for it.
+    if (isQf1String(raw)) return redactedDisplay(qf1Summary(raw, readQf1('', raw, process.env)))
     if (value.decryptWith) return redactedDisplay(redactedSummary({ciphertext: text}))
     if (value.confidential) return redactedDisplay(redactedSummary({plaintext: text}))
     return undefined
+  }
+
+  /** `secrets/<key>.json` from a workspace snapshot, or a short reason (no token, no URL) why it cannot be read. */
+  private async secretFromSnapshot(
+    key: string,
+    workspace: string | undefined,
+  ): Promise<{doc: Record<string, unknown>} | {why: string}> {
+    let target: Awaited<ReturnType<typeof openCommandSnapshot>> | undefined
+    let step = 'the snapshot could not be opened'
+    try {
+      target = await openCommandSnapshot(this, workspace)
+      step = 'it could not be read'
+      const text = target.snapshot.readFile(`secrets/${key}.json`)
+      if (text === undefined) return {why: 'it is not there'}
+      step = 'it is not valid JSON'
+      return {doc: JSON.parse(text) as Record<string, unknown>}
+    } catch (error) {
+      this.verboseLog(
+        'secrets',
+        `could not read secrets/${key}.json from a snapshot: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      return {why: step}
+    } finally {
+      await target?.snapshot.cleanup().catch(() => {})
+    }
   }
 
   private transformEvaluationStatsForJson(

@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto'
 
+import {parseQf1, shownKeysetName} from '../secrets/qf1.js'
+
 /**
  * Shared secret-redaction helper (qfg-38lp). Every CLI path that would show a
  * secret (or `confidential`) value goes through here instead of printing the
@@ -12,14 +14,22 @@ const FINGERPRINT_PREFIX = '*****'
 export const LAST4_MIN_LENGTH = 12
 
 export type RedactedSummary = {
-  /** true for `decryptWith` values, false for confidential-only values */
+  /** true for `decryptWith` and qf1 values, false for confidential-only values */
   encrypted: boolean
+  /** qf1 only: why this machine could not read the value (class and the plan 3.6 text). */
+  error?: {code: string; message: string}
   /** `*****<first 5 hex of md5>` — absent only before the value is encrypted */
   fingerprint?: string
   /** last 4 chars of the plaintext, only when the plaintext is >= 12 chars */
   last4?: string
+  /** qf1 only: the fingerprint of the public key the value is encrypted to (not the md5 `fingerprint`) */
+  keyFingerprint?: string
+  /** qf1 only: the keyset the value is encrypted to */
+  keyset?: string
   /** plaintext length — absent only when the plaintext is not known */
   length?: number
+  /** qf1 only: whether this machine could decrypt it */
+  readable?: boolean
   redacted: true
 }
 
@@ -72,15 +82,29 @@ export const redactedSummary = ({
  *   [confidential *****1c2d3, 10 chars]
  */
 export const redactedDisplay = (summary: RedactedSummary): string => {
-  const label = summary.encrypted ? 'encrypted' : 'confidential'
+  const kind = summary.encrypted ? 'encrypted' : 'confidential'
+  // qf1: `[encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, ...]`
+  const label = summary.keyset ? `${kind} ${shownKeysetName(summary.keyset)}/${summary.keyFingerprint ?? '?'}` : kind
   const head = summary.fingerprint ? `${label} ${summary.fingerprint}` : label
   const parts = [head]
   if (typeof summary.length === 'number') parts.push(`${summary.length} chars`)
   if (summary.last4) parts.push(`ends …${summary.last4}`)
+  if (summary.readable === false) parts.push(`not readable here: ${summary.error?.code ?? 'unknown'}`)
   return `[${parts.join(', ')}]`
 }
 
 type Json = unknown
+
+/** True for a string that parses as a qf1 value without a key (spec 3.5 steps 1-7). */
+const isStructurallyQf1 = (value: unknown): boolean => {
+  if (typeof value !== 'string' || !value.startsWith('qf1:')) return false
+  try {
+    parseQf1(value)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * Deep-copy a stored config document, replacing the plaintext of every
@@ -96,7 +120,17 @@ export const scrubConfidentialValues = <T>(doc: T): T => {
     const out: Record<string, Json> = {}
     for (const [k, v] of Object.entries(record)) out[k] = walk(v)
 
-    if (record.confidential === true && !record.decryptWith && record.value !== undefined && record.value !== null) {
+    // A qf1 value is ciphertext, like a decryptWith value: left as it is.
+    // Only one that parses as qf1 (keyless, structure only) counts: a
+    // plaintext that merely starts `qf1:` is hashed like any other.
+    const qf1 = isStructurallyQf1(record.value)
+    if (
+      record.confidential === true &&
+      !record.decryptWith &&
+      !qf1 &&
+      record.value !== undefined &&
+      record.value !== null
+    ) {
       const plaintext = typeof record.value === 'string' ? record.value : JSON.stringify(record.value)
       out.value = redactedDisplay(redactedSummary({plaintext}))
     }

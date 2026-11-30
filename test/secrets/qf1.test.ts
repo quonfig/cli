@@ -373,46 +373,35 @@ describe('qf1 library (qfg-mol-hle)', () => {
       expect(err).to.include({code: 'keyset_invalid', fingerprint: fp, keyset: 'QUONFIG_KEYSET_X'})
     })
 
-    it('invalid_keyset_name quotes the name truncated to 64 with control characters escaped', () => {
+    // Cross-SDK error-text rule (#121 fix round item 2): an invalid name is
+    // never echoed, quoted or cut; the text gives its length and the spec 2
+    // pattern, so no control, bidi or look-alike character reaches a terminal.
+    const PATTERN = '^QUONFIG_KEYSET(_[A-Z0-9]+)*$'
+    const namelessText = (name: string) =>
+      `qf1 invalid_keyset_name: keyset name (${name.length} characters) does not match ${PATTERN}`
+
+    it('invalid_keyset_name never echoes the name, only its length and the pattern', () => {
       const name = `HOME\n${'X'.repeat(100)}`
-      const forged = value.replace('QUONFIG_KEYSET_PROD', name)
-      const err = qf1ErrorOf(() => decrypt(forged, {}))
+      const err = qf1ErrorOf(() => decrypt(value.replace('QUONFIG_KEYSET_PROD', name), {}))
       expect(err.code).to.equal('invalid_keyset_name')
-      expect(err.message).to.include(JSON.stringify(name.slice(0, 64)))
-      expect(err.message).not.to.include('\n')
+      expect(err.message).to.equal(namelessText(name))
     })
 
-    it('invalid_keyset_name escapes DEL, C1 and bidi controls on the reader and writer paths', () => {
-      const name = 'A\u007FB\u009BC\u202ED\u2066E\u2028F'
-      const esc = (code: number) => `\\u${code.toString(16).padStart(4, '0')}`
-      const escaped = `"A${esc(0x7f)}B${esc(0x9b)}C${esc(0x20_2e)}D${esc(0x20_66)}E${esc(0x20_28)}F"`
-      const reader = qf1ErrorOf(() => decrypt(value.replace('QUONFIG_KEYSET_PROD', name), {}))
-      const writer = qf1ErrorOf(() => encrypt({keyset: name, plaintext: 'x', recipient: pubEntryA}))
-      for (const err of [reader, writer]) {
-        expect(err.code).to.equal('invalid_keyset_name')
-        expect(err.message).to.include(escaped)
-        expect(/[\u007F-\u009F\u2028-\u202E\u2066-\u2069]/.test(err.message), err.message).to.be.false
-      }
-    })
-
-    it('invalid_keyset_name escapes every non-printable-ASCII code unit (look-alikes and invisibles)', () => {
-      const name = 'QUONFIG_KEYSET\u00A0\u00AD\u200B\u2060\uFEFF\uFE0F\u{E0041}\u00E4'
-      const reader = qf1ErrorOf(() => decrypt(value.replace('QUONFIG_KEYSET_PROD', name), {}))
-      const writer = qf1ErrorOf(() => encrypt({keyset: name, plaintext: 'x', recipient: pubEntryA}))
-      for (const err of [reader, writer]) {
-        expect(err.message).to.include(
-          '"QUONFIG_KEYSET\\u00a0\\u00ad\\u200b\\u2060\\ufeff\\ufe0f\\udb40\\udc41\\u00e4"',
-        )
-        expect(/^[\u0020-\u007E]*$/.test(err.message), err.message).to.be.true
-      }
-    })
-
-    it('invalid_keyset_name truncates the quoted name to 64 characters on the writer path', () => {
-      const name = `home_${'Y'.repeat(200)}`
-      const err = qf1ErrorOf(() => encrypt({keyset: name, plaintext: 'x', recipient: pubEntryA}))
-      expect(err.message).to.include(JSON.stringify(name.slice(0, 64)))
-      expect(err.message).not.to.include(name.slice(0, 65))
-    })
+    for (const [label, name] of [
+      ['DEL, C1 and bidi controls', 'A\u007FB\u009BC\u202ED\u2066E\u2028F'],
+      ['look-alikes and invisibles', 'QUONFIG_KEYSET\u00A0\u00AD\u200B\u2060\uFEFF\uFE0F\u{E0041}\u00E4'],
+      ['a long lowercase name', `home_${'Y'.repeat(200)}`],
+    ] as const) {
+      it(`invalid_keyset_name with ${label}: same text on the reader and writer paths`, () => {
+        const reader = qf1ErrorOf(() => decrypt(value.replace('QUONFIG_KEYSET_PROD', name), {}))
+        const writer = qf1ErrorOf(() => encrypt({keyset: name, plaintext: 'x', recipient: pubEntryA}))
+        for (const err of [reader, writer]) {
+          expect(err.code).to.equal('invalid_keyset_name')
+          expect(err.message).to.equal(namelessText(name))
+          expect(/^[\u0020-\u007E]*$/.test(err.message), err.message).to.be.true
+        }
+      })
+    }
 
     it('decrypt_failed names the keyset and fingerprint', () => {
       const tampered = value.slice(0, -2) + (value.at(-2) === 'A' ? 'B' : 'A') + value.slice(-1)

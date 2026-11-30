@@ -36,7 +36,9 @@ type Obj = Record<string, unknown>
 
 const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const isEncrypted = (v: unknown): v is {decryptWith: string} & Obj => isObject(v) && typeof v.decryptWith === 'string'
+/** A decryptWith value, or a qf1 value (a string starting `qf1:`, qfg-mol-hle): both are ciphertext. */
+const isEncrypted = (v: unknown): v is Obj =>
+  isObject(v) && (typeof v.decryptWith === 'string' || (typeof v.value === 'string' && v.value.startsWith('qf1:')))
 
 const isConfidentialPlaintext = (v: Obj): boolean =>
   typeof v.type === 'string' && 'value' in v && v.confidential === true && !v.decryptWith && v.type !== 'provided'
@@ -49,8 +51,8 @@ export const confidentialToken = (value: unknown): string => {
   return `[confidential ${fingerprint(plaintext)}, ${plaintext.length} chars]`
 }
 
-const ciphertextKey = (node: {decryptWith: string} & Obj): string =>
-  `${node.decryptWith}\u0000${JSON.stringify(node.value)}`
+const ciphertextKey = (node: Obj): string =>
+  `${typeof node.decryptWith === 'string' ? node.decryptWith : 'qf1'}\u0000${JSON.stringify(node.value)}`
 
 /** Every encrypted value's (decryptWith, ciphertext) in a parsed document. */
 function collectCiphertexts(node: unknown, out: Set<string>): Set<string> {

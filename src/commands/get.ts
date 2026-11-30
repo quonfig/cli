@@ -7,6 +7,7 @@ import getEnvironment from '../ui/get-environment.js'
 import isInteractive from '../util/is-interactive.js'
 import nameArg from '../util/name-arg.js'
 import {decrypt} from '../util/encryption.js'
+import {isQf1Row, qf1Summary, readQf1} from '../secrets/read-secret.js'
 import {redactedDisplay, redactedSummary} from '../util/redact.js'
 
 // Mirrors sdk-node's RawConfigWithDependencies. The /evaluations/evaluate
@@ -44,10 +45,13 @@ export default class Get extends APICommand {
 
 Secrets (encrypted) and confidential values print REDACTED by default, as a
 fingerprint plus length (and the last 4 characters for values of 12+ chars):
-  [encrypted *****3fa9c, 51 chars, ends …a1b2]
+  [encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
 The fingerprint is the same one SDK telemetry and the Quonfig UI show, so you
-can confirm a rotation landed without printing the secret. Pass --reveal to
-print the plaintext. To inject secrets into a process, prefer \`qfg run\`.`
+can confirm a rotation landed without printing the secret. A secret is
+decrypted on this machine with the private key in its keyset's env var
+(QUONFIG_KEYSET, QUONFIG_KEYSET_PROD, ...); without it the redacted line says
+"not readable here" and why. Pass --reveal to print the plaintext (that needs
+the key). To inject secrets into a process, prefer \`qfg run\`.`
 
   static examples = [
     '<%= config.bin %> <%= command.id %> my.config.name',
@@ -221,6 +225,33 @@ print the plaintext. To inject secrets into a process, prefer \`qfg run\`.`
           })
         }
       }
+    }
+
+    // qf1 (plan 3.5): a secret row, or any qf1 string, after the providedBy
+    // and decryptWith (old format) branches. Decrypted here with this
+    // machine's QUONFIG_KEYSET* key; the ciphertext is never printed.
+    if (!providedByDep && !decryptWithDep && isQf1Row(config)) {
+      const read = readQf1(key, value, process.env)
+      if (flags.reveal) {
+        if (!read.ok) {
+          return this.err(read.message, {
+            [key]: null,
+            encrypted: true,
+            ...(read.keyset === undefined ? {} : {keyFingerprint: read.keyFingerprint, keyset: read.keyset}),
+            error: {code: read.code},
+          })
+        }
+
+        return this.ok(read.plaintext, {[key]: read.plaintext})
+      }
+
+      const summary = qf1Summary(typeof value === 'string' ? value : JSON.stringify(value), read)
+      if (!read.ok) this.logToStderr(read.message)
+      this.logToStderr(
+        `${key} is a secret: value redacted. ` +
+          'A human can pass --reveal to print the plaintext (never do this in an agent session or CI log).',
+      )
+      return this.ok(redactedDisplay(summary), {[key]: summary})
     }
 
     const isSecret = Boolean(decryptWithDep) || config.confidential === true

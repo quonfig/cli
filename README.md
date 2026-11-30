@@ -1466,10 +1466,13 @@ DESCRIPTION
 
   Secrets (encrypted) and confidential values print REDACTED by default, as a
   fingerprint plus length (and the last 4 characters for values of 12+ chars):
-  [encrypted *****3fa9c, 51 chars, ends …a1b2]
+  [encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
   The fingerprint is the same one SDK telemetry and the Quonfig UI show, so you
-  can confirm a rotation landed without printing the secret. Pass --reveal to
-  print the plaintext. To inject secrets into a process, prefer `qfg run`.
+  can confirm a rotation landed without printing the secret. A secret is
+  decrypted on this machine with the private key in its keyset's env var
+  (QUONFIG_KEYSET, QUONFIG_KEYSET_PROD, ...); without it the redacted line says
+  "not readable here" and why. Pass --reveal to print the plaintext (that needs
+  the key). To inject secrets into a process, prefer `qfg run`.
 
 EXAMPLES
   $ qfg get my.config.name
@@ -2203,6 +2206,11 @@ DESCRIPTION
   Mode A — QUONFIG_BACKEND_SDK_KEY set: env is encoded in the key.
   Setting --environment OR QUONFIG_ENVIRONMENT alongside is an error.
   Mode B — no SDK key: pass exactly one of --environment or QUONFIG_ENVIRONMENT.
+
+  Secrets are decrypted on this machine with the private key in their keyset's
+  env var (QUONFIG_KEYSET, QUONFIG_KEYSET_PROD, ...), in both modes. A secret
+  this machine cannot decrypt fails the run before the child is spawned; the
+  encrypted text is never passed on as the value.
 
   The flag separator '--' is REQUIRED between qfg flags and the child command.
 

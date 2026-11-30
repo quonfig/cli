@@ -13,7 +13,7 @@
  * "Exactly one" counts quonfig.json keysets, not the machine's env
  * (decision 34): a writer needs no private key.
  */
-import {KEYSET_NAME_RE} from './qf1.js'
+import {KEYSET_NAME_RE, invalidKeysetNameText, shownKeysetName} from './qf1.js'
 import {type WorkspaceKeyset, localKeysetStatus} from './workspace-keysets.js'
 
 export type KeysetSource = 'flag' | 'inherited' | 'only' | 'prompt'
@@ -65,30 +65,27 @@ const NO_KEYSETS =
   'This workspace has no keysets. An admin adds one to quonfig.json ' +
   '(secrets.keysets.<QUONFIG_KEYSET_NAME>.publicKeys) or with `qfg secret create-keyset` (coming).'
 
-/** JSON-quote a name that failed spec 2, so control characters cannot reach a terminal raw. */
-const quoted = (name: string) => JSON.stringify(name)
-
 function writable(
   keysets: readonly WorkspaceKeyset[],
   name: string,
 ): {fingerprint: string; keyset: string; recipient: string} {
   if (!KEYSET_NAME_RE.test(name)) {
-    throw new KeysetChoiceError(
-      'invalid_keyset_name',
-      `keyset name ${quoted(name)} does not match ${KEYSET_NAME_RE.source}`,
-    )
+    throw new KeysetChoiceError('invalid_keyset_name', invalidKeysetNameText(name))
   }
 
   const keyset = keysets.find((k) => k.name === name)
   if (!keyset) {
     throw new KeysetChoiceError(
       'unknown_keyset',
-      `${name} is not a keyset in this workspace; declared: ${keysets.map((k) => k.name).join(', ')}`,
+      `${shownKeysetName(name)} is not a keyset in this workspace; declared: ${keysets.map((k) => shownKeysetName(k.name)).join(', ')}`,
     )
   }
 
   if (!keyset.writeKey.ok) {
-    throw new KeysetChoiceError('unwritable_keyset', `cannot write to ${name}: ${keyset.writeKey.problem}`)
+    throw new KeysetChoiceError(
+      'unwritable_keyset',
+      `cannot write to ${shownKeysetName(name)}: ${keyset.writeKey.problem}`,
+    )
   }
 
   return {fingerprint: keyset.writeKey.fingerprint, keyset: name, recipient: keyset.writeKey.entry}
@@ -101,9 +98,9 @@ function annotation(keyset: WorkspaceKeyset, env: Readonly<Record<string, string
     case 'reads-write-key':
       return 'this machine can also read it'
     case 'holds-other-keys':
-      return `this machine has ${keyset.name} but not key ${keyset.writeKey.fingerprint}`
+      return `this machine has ${shownKeysetName(keyset.name)} but not key ${keyset.writeKey.fingerprint}`
     case 'invalid':
-      return `${keyset.name} here is unreadable${local.entry === undefined ? '' : ` (entry ${local.entry})`}`
+      return `${shownKeysetName(keyset.name)} here is unreadable${local.entry === undefined ? '' : ` (entry ${local.entry})`}`
     default:
       return 'not on this machine'
   }
@@ -124,7 +121,7 @@ export async function chooseKeyset(input: ChooseKeysetInput): Promise<KeysetChoi
     if (!keysets.some((k) => k.name === inherited)) {
       throw new KeysetChoiceError(
         'stale_inherited',
-        `the current value is on ${KEYSET_NAME_RE.test(inherited) ? inherited : quoted(inherited)}, which quonfig.json no longer declares; pass --keyset`,
+        `the current value is on ${shownKeysetName(inherited)}, which quonfig.json no longer declares; pass --keyset`,
       )
     }
 
@@ -143,7 +140,10 @@ export async function chooseKeyset(input: ChooseKeysetInput): Promise<KeysetChoi
     return {...writable(keysets, await prompt(options)), source: 'prompt'}
   }
 
-  throw new KeysetChoiceError('ambiguous', `Choose a keyset with --keyset: ${keysets.map((k) => k.name).join(', ')}`)
+  throw new KeysetChoiceError(
+    'ambiguous',
+    `Choose a keyset with --keyset: ${keysets.map((k) => shownKeysetName(k.name)).join(', ')}`,
+  )
 }
 
 /** The stderr / confirm-prompt notice when `--keyset` moves a value to another keyset (plan 3.2 rule 2). */

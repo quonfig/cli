@@ -8,6 +8,7 @@ import {server as getServer} from '../responses/get.js'
 import {confidentialOverridePlaintext, server as infoServer} from '../responses/info.js'
 import {server as setDefaultServer} from '../responses/set-default.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
+import * as qf1Reads from './secret-read-fixtures.js'
 
 /**
  * Secret leak matrix (qfg-r3a47, from the qfg-38lp QA script).
@@ -30,9 +31,69 @@ const MODES: Array<{label: string; flags: string[]}> = [
   {flags: ['--verbose'], label: '--verbose'},
 ]
 
-type Row = {argv: string[]; label: string; sentinels: string[]}
+type Row = {
+  argv: string[]
+  /**
+   * qf1 ciphertext: never in text or --json output. --verbose request logs
+   * keep ciphertext as they do for decryptWith values (plan R14): it is not
+   * the secret.
+   */
+  ciphertext?: string
+  /** The command throws (a refusal, or `qfg run`'s child-exit marker under NODE_ENV=test); output and error are checked. */
+  fails?: boolean
+  label: string
+  sentinels: string[]
+  setup?: () => void
+}
 
-const GROUPS: Array<{env: Record<string, string>; name: string; rows: Row[]; server: SetupServer}> = [
+/** qf1 reads (qfg-mol-hle PR 4): neither the plaintext nor the ciphertext is ever printed. */
+const qf1Info = () => {
+  qf1Reads.resetReadState()
+  qf1Reads.state.documents = {'db.password': {...qf1Reads.secretDocument('db.password'), commitSha: 'a'.repeat(40)}}
+}
+
+const QF1_READ_ROWS: Row[] = [
+  {
+    argv: ['get', 'db.password', '--environment=production'],
+    label: 'get on a qf1 secret',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+  },
+  {
+    argv: ['get', 'prefix.only', '--environment=production'],
+    label: 'get on a qf1-prefixed value',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+  },
+  {
+    argv: ['info', 'db.password', '--exclude-evaluations'],
+    label: 'info on a qf1 secret',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+    setup: qf1Info,
+  },
+  {
+    argv: ['run', '--env=DB=db.password', '--environment=production', '--', process.execPath, '-e', ''],
+    fails: true,
+    label: 'run on a qf1 secret (the child prints nothing)',
+    ciphertext: qf1Reads.SECRET,
+    sentinels: [qf1Reads.PLAINTEXT],
+  },
+]
+
+const GROUPS: Array<{env: Record<string, string | undefined>; name: string; rows: Row[]; server: SetupServer}> = [
+  {
+    env: {[qf1Reads.KEYSET]: qf1Reads.key.privateEntry},
+    name: 'qf1 reads, key held',
+    rows: QF1_READ_ROWS,
+    server: qf1Reads.server,
+  },
+  {
+    env: {[qf1Reads.KEYSET]: undefined},
+    name: 'qf1 reads, key not held',
+    rows: QF1_READ_ROWS,
+    server: qf1Reads.server,
+  },
   {
     env: {QUONFIG_INTEGRATION_TEST_ENCRYPTION_KEY: ENCRYPTION_KEY},
     name: 'create',
@@ -150,7 +211,8 @@ describe('secret leak matrix (qfg-r3a47)', () => {
 
   for (const group of GROUPS) {
     describe(group.name, () => {
-      before(() => group.server.listen())
+      // A request with no handler fails instead of reaching a real server.
+      before(() => group.server.listen({onUnhandledRequest: 'error'}))
       afterEach(() => {
         group.server.resetHandlers()
         resetClientCache()
@@ -159,16 +221,33 @@ describe('secret leak matrix (qfg-r3a47)', () => {
 
       for (const row of group.rows) {
         for (const mode of MODES) {
-          test
+          let thrown: unknown
+          const base = test
             .env(group.env)
+            .do(() => {
+              thrown = undefined
+              if (group.server === qf1Reads.server) qf1Reads.resetReadState()
+              row.setup?.()
+            })
             .stdout()
             .stderr()
             .command([...row.argv, ...mode.flags])
-            .it(`${row.label} [${mode.label}] prints no plaintext`, (ctx) => {
-              const output = ctx.stdout + ctx.stderr
-              expect(output, 'command printed nothing; is the fixture wired?').to.not.equal('')
-              for (const sentinel of row.sentinels) expect(output).to.not.contain(sentinel)
-            })
+          const chain = row.fails
+            ? base.catch((error) => {
+                thrown = error
+              })
+            : base
+          chain.it(`${row.label} [${mode.label}] prints no plaintext`, (ctx) => {
+            const errorText = thrown instanceof Error ? `${thrown.message}\n${JSON.stringify(thrown)}` : ''
+            const output = ctx.stdout + ctx.stderr + errorText
+            expect(output, 'command printed nothing; is the fixture wired?').to.not.equal('')
+            for (const sentinel of row.sentinels) expect(output).to.not.contain(sentinel)
+            if (row.ciphertext && mode.label !== '--verbose') {
+              expect(output, 'the ciphertext is shown redacted, not as the value').to.not.contain(row.ciphertext)
+            }
+
+            expect(output, 'no private key entry is ever printed').to.not.match(/qf1-priv-/)
+          })
         }
       }
     })
