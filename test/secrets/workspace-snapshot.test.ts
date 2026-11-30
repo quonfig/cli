@@ -15,7 +15,7 @@ import {
   openWorkspaceSnapshot,
   withWorkspaceSnapshot,
 } from '../../src/secrets/workspace-snapshot.js'
-import {streamGitNulEntries} from '../../src/util/git-ops.js'
+import {readGitBlobs, streamGitNulEntries} from '../../src/util/git-ops.js'
 import {bareWorkspaceRepo, configDoc, git, quonfigJson, tmpDir} from './plumbing-fixtures.js'
 
 /** Every file under `dir`, as text (binary files decode lossily, which is fine for a substring search). */
@@ -613,5 +613,72 @@ describe('streamGitNulEntries (qfg-mol-hle PR 3a, N8)', function () {
       (error: Error) => error,
     )
     expect(err?.message).to.match(/timed out/)
+  })
+})
+
+describe('readGitBlobs and path shapes (qfg-mol-hle PR 3b final round, L1, M02, M03)', function () {
+  this.timeout(60_000)
+  let root: string
+  let bare: string
+  let blob: string
+
+  before(() => {
+    root = tmpDir('qfg-blobs-')
+    ;({bare} = bareWorkspaceRepo(root, {'quonfig.json': '{}', 'secrets/a.json': '{"a":1}'}))
+    blob = execFileSync('git', ['-C', bare, 'rev-parse', 'main:secrets/a.json'], {encoding: 'utf8'}).trim()
+  })
+  after(() => fs.rmSync(root, {force: true, maxRetries: 3, recursive: true}))
+
+  it('reads each blob', async () => {
+    const out = await readGitBlobs(bare, [blob])
+    expect(out.get(blob)!.toString('utf8')).to.equal('{"a":1}')
+  })
+
+  it('rejects cleanly (no unhandled EPIPE) when git exits early with more oids than the pipe holds', async () => {
+    const oids = Array.from({length: 20_000}, () => 'a'.repeat(40))
+    const err = await readGitBlobs(path.join(root, 'not-a-repo'), oids).then(
+      () => {},
+      (error: Error) => error,
+    )
+    expect(err).to.be.instanceOf(Error)
+  })
+
+  it('rejects a reply shorter than the size it announced', async () => {
+    // A fake `git` on PATH that answers with a header but too few bytes, exit 0.
+    const bin = path.join(root, 'fakebin')
+    fs.mkdirSync(bin, {recursive: true})
+    const fake = path.join(bin, process.platform === 'win32' ? 'git.cmd' : 'git')
+    if (process.platform === 'win32') fs.writeFileSync(fake, `@echo ${blob} blob 100\r\n@echo short\r\n`)
+    else fs.writeFileSync(fake, `#!/bin/sh\ncat >/dev/null\nprintf '${blob} blob 100\\nshort\\n'\n`, {mode: 0o755})
+    const savedPath = process.env.PATH
+    process.env.PATH = `${bin}${path.delimiter}${savedPath}`
+    try {
+      const err = await readGitBlobs(root, [blob]).then(
+        () => {},
+        (error: Error) => error,
+      )
+      expect(err?.message).to.match(/truncated|could not read/)
+    } finally {
+      process.env.PATH = savedPath
+    }
+  })
+
+  it('rejects on a timeout', async () => {
+    const err = await readGitBlobs(bare, [blob], {timeoutMs: 1}).then(
+      () => {},
+      (error: Error) => error,
+    )
+    expect(err?.message).to.match(/timed out/)
+  })
+
+  it('a path through a file is refused (M02), and a directory read as a file is refused (M03)', async () => {
+    const snap = await cloneWorkspaceSnapshot(pathToFileURL(bare).href, {tmpRoot: root})
+    try {
+      expect(() => snap.readFile('quonfig.json/x.json')).to.throw(SnapshotPathError, /not inside a directory/)
+      expect(() => snap.readFile('secrets/a.json/b')).to.throw(SnapshotPathError, /not inside a directory/)
+      expect(() => snap.readFile('secrets')).to.throw(SnapshotPathError, /is a directory/)
+    } finally {
+      await snap.cleanup()
+    }
   })
 })
