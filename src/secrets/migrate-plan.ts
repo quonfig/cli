@@ -19,7 +19,8 @@
  * A `secrets/` twin counts as the migrated copy only when it is a secret
  * with a qf1 value at every rule position of the `configs/` copy (the shape
  * migrate writes). `--cleanup` also decrypts both copies where this machine
- * holds the keys and refuses any value that differs.
+ * holds the keys and refuses any value that differs. Either copy listing
+ * one environment id twice is refused: readers use only the first entry.
  *
  * Any problem refuses the whole run before anything is written (as `qfg
  * secret rotate` aborts when a value cannot be decrypted, spec 12): every
@@ -123,6 +124,29 @@ function scopes(doc: OldDoc): Array<{rules: Rule[]; scope: string}> {
   return out
 }
 
+/**
+ * Why a document's environments cannot be trusted, or undefined: an
+ * environment id listed more than once. Readers take the FIRST entry with an
+ * id (`environments.find((e) => e.id === id)`, sdk-node datadir and
+ * write-secret), so the ids are compared exactly as they compare them, and
+ * only string ids can ever be matched. Environment ids are not secret.
+ */
+function repeatedEnvironments(doc: {environments?: unknown}): string | undefined {
+  if (!Array.isArray(doc.environments)) return undefined
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const env of doc.environments as unknown[]) {
+    const id = isObject(env) ? env.id : undefined
+    if (typeof id !== 'string') continue
+    if (seen.has(id)) repeated.add(id)
+    seen.add(id)
+  }
+
+  if (repeated.size === 0) return undefined
+  const ids = [...repeated].map((id) => JSON.stringify(id)).join(', ')
+  return `lists environment ${ids} more than once (readers use only the first)`
+}
+
 const hasDecryptWith = (v: unknown): boolean =>
   isObject(v) && typeof v.decryptWith === 'string' && v.decryptWith.length > 0
 
@@ -223,7 +247,7 @@ function openOld(ciphertext: string, keys: OldKeys, first: string[]): Opened {
   }
 
   const tried = order.length > 0 ? `tried ${order.join(', ')}` : 'no --map old key is set on this machine'
-  const unset = order.length > 0 && keys.unset.length > 0 ? `; not set: ${keys.unset.join(', ')}` : ''
+  const unset = keys.unset.length > 0 ? `; not set: ${keys.unset.join(', ')}` : ''
   return {ok: false, problem: `no old key on this machine opens it (${tried}${unset})`, reason: 'unopened'}
 }
 
@@ -251,6 +275,9 @@ function coverageProblem(key: string, twin: OldDoc, text: string): string | unde
   ) {
     return `${file} is not a well-formed secret document`
   }
+
+  const repeated = repeatedEnvironments(secret)
+  if (repeated) return `it ${repeated}`
 
   const held = new Set(secretValuesOf(secret).map((v) => `${v.scope}#${v.ruleIndex}`))
   const missing: string[] = []
@@ -322,6 +349,12 @@ export function planMigration(input: MigrationInput, options: MigrationOptions):
       problems.push(
         `${key}: old-format values inside weighted values or variants cannot move to secrets/ (${unsupported})`,
       )
+      continue
+    }
+
+    const repeated = repeatedEnvironments(doc)
+    if (repeated) {
+      problems.push(`${key}: ${path} ${repeated}; fix it before migrating`)
       continue
     }
 
@@ -506,7 +539,10 @@ function decryptCheck(
       if (hasDecryptWith(old)) {
         const opened = openOld(old.value, ctx.keys, [])
         if (!opened.ok && opened.reason === 'unopened') {
-          ctx.skipped.add('decrypt check skipped for {n}: no --map old key on this machine opens the configs/ copy')
+          const unset = ctx.keys.unset.length > 0 ? ` (not set: ${ctx.keys.unset.join(', ')})` : ''
+          ctx.skipped.add(
+            `decrypt check skipped for {n}: no --map old key on this machine opens the configs/ copy${unset}`,
+          )
           continue
         }
 
@@ -556,6 +592,12 @@ export function planCleanup(input: Pick<MigrationInput, 'documents'>, options: C
       problems.push(
         `${path}: old-format values inside weighted values or variants cannot be checked against secrets/ (${unsupported})`,
       )
+      continue
+    }
+
+    const repeated = repeatedEnvironments(doc)
+    if (repeated) {
+      problems.push(`${path} ${repeated}; fix it before cleaning up`)
       continue
     }
 

@@ -556,6 +556,98 @@ describe('secret migrate planner (qfg-8seuf.6)', () => {
     }
   })
 
+  describe('review fixes, round 2 (validator findings on cli#124)', () => {
+    const PLAIN_OPTS = {env: OLD_ENV, map: MAP, plainKeyset: 'QUONFIG_KEYSET_PLAIN'}
+    const allPrivate = {...OLD_ENV, ...privateEnv}
+    const migratedFiles = () => {
+      const p = planMigration(input(oldWorkspace()), PLAIN_OPTS)
+      return oldWorkspace(Object.fromEntries(p.files.map((f) => [f.path, f.afterJson])))
+    }
+
+    /** `doc` with a second `production` entry (holding `rules`) put BEFORE the first: readers use it. */
+    const withLeadingProduction = (doc: Doc, rules: unknown[]): Doc => ({
+      ...doc,
+      environments: [{id: 'production', rules: rules as never}, ...doc.environments],
+    })
+
+    const wrongQf1 = () =>
+      encrypt({
+        keyset: 'QUONFIG_KEYSET_PROD',
+        plaintext: 'FAKE_MIGRATE_wrong_0006',
+        recipient: keysets.prod.publicEntry,
+      })
+
+    // 1. Duplicate environment ids: readers use the FIRST entry with the id.
+    it('cleanup refuses a secrets/ twin that lists an environment id twice (readers use the first)', () => {
+      const files = migratedFiles()
+      const doc = JSON.parse(files['secrets/svc.api-key.json']) as Doc
+      const wrong = doc.environments[0].rules.map((r) => ({...r, value: {...r.value, value: wrongQf1()}}))
+      files['secrets/svc.api-key.json'] = JSON.stringify(withLeadingProduction(doc, wrong))
+      const error = refusal(() => planCleanup(input(files), {env: allPrivate, map: MAP}))
+      expect(error.problems).to.deep.equal([
+        'configs/svc.api-key.json: secrets/svc.api-key.json does not hold it: it lists environment "production" more than once (readers use only the first)',
+      ])
+      expect(error.message).to.not.contain('FAKE_MIGRATE_wrong_0006')
+      noSentinels(error.message)
+    })
+
+    it('cleanup refuses a configs/ copy that lists an environment id twice', () => {
+      const files = migratedFiles()
+      const doc = JSON.parse(files['configs/svc.api-key.json']) as Doc
+      files['configs/svc.api-key.json'] = JSON.stringify(withLeadingProduction(doc, doc.environments[0].rules))
+      const error = refusal(() => planCleanup(input(files), {env: allPrivate, map: MAP}))
+      expect(error.problems).to.deep.equal([
+        'configs/svc.api-key.json lists environment "production" more than once (readers use only the first); fix it before cleaning up',
+      ])
+    })
+
+    it('migrate refuses (does not skip) a secrets/ doc that lists an environment id twice', () => {
+      const files = migratedFiles()
+      const doc = JSON.parse(files['secrets/svc.api-key.json']) as Doc
+      files['secrets/svc.api-key.json'] = JSON.stringify(withLeadingProduction(doc, doc.environments[0].rules))
+      const error = refusal(() => planMigration(input(files), PLAIN_OPTS))
+      expect(error.problems).to.deep.equal([
+        'svc.api-key: secrets/svc.api-key.json already exists but does not hold the configs/ copy: it lists environment "production" more than once (readers use only the first)',
+      ])
+    })
+
+    it('migrate refuses a configs/ doc that lists an environment id twice', () => {
+      const doc = apiKeyDoc() as Doc
+      const files = oldWorkspace({'configs/svc.api-key.json': withLeadingProduction(doc, doc.environments[0].rules)})
+      const error = refusal(() => planMigration(input(files), PLAIN_OPTS))
+      expect(error.problems).to.deep.equal([
+        'svc.api-key: configs/svc.api-key.json lists environment "production" more than once (readers use only the first); fix it before migrating',
+      ])
+    })
+
+    it('compares environment ids exactly, as the readers do ("Production" is not "production")', () => {
+      const doc = apiKeyDoc() as Doc
+      const files = oldWorkspace({
+        'configs/svc.api-key.json': {...doc, environments: [...doc.environments, {id: 'Production', rules: []}]},
+      })
+      expect(planMigration(input(files), PLAIN_OPTS).files).to.have.length(2)
+    })
+
+    // 2. No --map old key set at all: name the variables (never their values).
+    it('migrate names the --map env vars when none of them is set', () => {
+      const error = refusal(() => planMigration(input(oldWorkspace()), {...PLAIN_OPTS, env: {}}))
+      expect(error.problems[0]).to.equal(
+        `svc.api-key default rule 0: no old key on this machine opens it (no --map old key is set on this machine; not set: ${OLD_DEV_VAR}, ${OLD_PROD_VAR})`,
+      )
+    })
+
+    // 3. Cleanup's skip note names the unset --map env vars too.
+    it('cleanup names the unset --map env vars when it skips the check of encrypted values', () => {
+      const p = planCleanup(input(migratedFiles()), {env: privateEnv, map: MAP})
+      expect(p.checks).to.deep.equal({
+        matched: 1,
+        skipped: [
+          `decrypt check skipped for 4 values: no --map old key on this machine opens the configs/ copy (not set: ${OLD_DEV_VAR}, ${OLD_PROD_VAR})`,
+        ],
+      })
+    })
+  })
+
   describe('parseMapFlags', () => {
     it('parses OLD_VAR=KEYSET pairs', () => {
       expect(parseMapFlags(['OLD_A=QUONFIG_KEYSET', 'OLD_B=QUONFIG_KEYSET_PROD'])).to.deep.equal({

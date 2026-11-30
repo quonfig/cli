@@ -378,6 +378,19 @@ describe('qfg secret migrate (qfg-8seuf.6)', function () {
       })
 
     test
+      .env({...PRIVATE_ENV, [OLD_DEV_VAR]: undefined, [OLD_PROD_VAR]: undefined})
+      .stdout()
+      .stderr()
+      .do(() => workspace(migrated()))
+      .command(['secret migrate', '--cleanup', ...MAP_ARGS])
+      .it('--cleanup names the unset --map env vars when it skips the old-copy check', (ctx) => {
+        expect(ctx.stdout).to.contain(
+          `Decrypt check skipped for 4 values: no --map old key on this machine opens the configs/ copy (not set: ${OLD_DEV_VAR}, ${OLD_PROD_VAR}).`,
+        )
+        leakCheck(ctx.stdout, ctx.stderr)
+      })
+
+    test
       .stdout()
       .stderr()
       .do(() => {
