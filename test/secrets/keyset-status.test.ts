@@ -12,7 +12,7 @@
 import {expect} from 'chai'
 
 import {encrypt} from '../../src/secrets/qf1.js'
-import {formatSecretStatus, secretStatus} from '../../src/secrets/keyset-status.js'
+import {formatSecretStatus, oldFormatAllCopied, secretStatus} from '../../src/secrets/keyset-status.js'
 import {quonfigJson, testKey} from './plumbing-fixtures.js'
 
 const dev = testKey()
@@ -271,6 +271,66 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
     expect(text).to.contain('secrets/d.json default rule 0: not a qf1 value')
     expect(text).to.contain('Old-format values (decryptWith) still in configs/: 2 in 1 config')
     noLeaks(text)
+  })
+
+  describe('staging message fixes before 0.14.0 (qfg-8seuf)', () => {
+    const statusText = (env: Record<string, string | undefined>, docs = documents()) =>
+      formatSecretStatus(secretStatus({documents: docs, quonfigJson: MANIFEST}, env), {
+        oldFormatCopied: oldFormatAllCopied(docs),
+      })
+
+    it('D4: a held key no keyset lists is "not a key of" this keyset, not claimed to be absent elsewhere', () => {
+      const text = statusText({QUONFIG_KEYSET_PROD: `${prodNew.privateEntry},${stray.privateEntry}`})
+      expect(text).to.contain(
+        `QUONFIG_KEYSET_PROD on this machine holds ${prodNew.fingerprint}; also ${stray.fingerprint}, not a key of QUONFIG_KEYSET_PROD`,
+      )
+      expect(text).to.not.contain(`${stray.fingerprint}, not in quonfig.json`)
+      noLeaks(text)
+    })
+
+    it('D4: a held key listed under ANOTHER keyset names that keyset', () => {
+      const text = statusText({QUONFIG_KEYSET_PROD: `${prodNew.privateEntry},${dev.privateEntry}`})
+      expect(text).to.contain(
+        `QUONFIG_KEYSET_PROD on this machine holds ${prodNew.fingerprint}; also ${dev.fingerprint} (a key of QUONFIG_KEYSET), not a key of QUONFIG_KEYSET_PROD`,
+      )
+      expect(text).to.not.contain(`${dev.fingerprint}, not in quonfig.json`)
+      noLeaks(text)
+    })
+
+    it('D4: two held keys that are not this keyset\'s are "not keys of" it', () => {
+      const text = statusText({QUONFIG_KEYSET_PROD: `${stray.privateEntry},${dev.privateEntry}`})
+      const [first, second] = [stray.fingerprint, dev.fingerprint].sort()
+      const shown = (fp: string) => (fp === dev.fingerprint ? `${fp} (a key of QUONFIG_KEYSET)` : fp)
+      expect(text).to.contain(
+        `QUONFIG_KEYSET_PROD on this machine holds none of these keys; also ${shown(first)}, ${shown(second)}, not keys of QUONFIG_KEYSET_PROD`,
+      )
+    })
+
+    it('D5: old-format values without a secrets/ copy keep the migrate hint', () => {
+      expect(oldFormatAllCopied(documents())).to.equal(false)
+      const text = statusText(ENV_ALL)
+      expect(text).to.contain(
+        'Old-format values (decryptWith) still in configs/: 2 in 1 config. qfg secret migrate copies them to secrets/.',
+      )
+      expect(text).to.not.contain('--cleanup')
+    })
+
+    it('D5: once every old-format config has its secrets/ copy, it points to migrate --cleanup', () => {
+      const docs = documents()
+      docs.set('secrets/old.json', secretDoc('old', [qf1('QUONFIG_KEYSET', dev.publicEntry)]))
+      expect(oldFormatAllCopied(docs)).to.equal(true)
+      const text = statusText(ENV_ALL, docs)
+      expect(text).to.contain(
+        'Old-format values (decryptWith) still in configs/: 2 in 1 config. Each has its secrets/ copy; once every service reads secrets/, qfg secret migrate --cleanup deletes the configs/ copies.',
+      )
+      expect(text).to.not.contain('copies them to secrets/')
+    })
+
+    it('D5: no old-format values means nothing is "copied" and no old-format line', () => {
+      const docs = new Map([...documents()].filter(([file]) => file !== 'configs/old.json'))
+      expect(oldFormatAllCopied(docs)).to.equal(false)
+      expect(statusText(ENV_ALL, docs)).to.not.contain('Old-format values')
+    })
   })
 
   it('a long valid keyset name is cut to 64 characters in the text, kept whole in the report', () => {

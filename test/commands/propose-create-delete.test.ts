@@ -104,12 +104,29 @@ describe('create --propose (qfg-5bjew.37)', () => {
     .command(['create', 'my.secret', '--secret', '--value=s3cret', '--propose'])
     .catch((error) => {
       expect(error.message).to.not.contain('s3cret')
+      // qfg-8seuf D7: set-default --propose is refused for a secret too, so it is not suggested.
       expect(error.message).to.equal(
-        'qfg create --propose cannot carry --secret, --confidential or --env-var yet: a proposed create stores a plain value. Ask someone who can create items to create it, then propose the value with qfg set-default --propose.',
+        'Change requests cannot carry secrets yet; create it directly with qfg create my.secret --secret (without --propose / --cr).',
       )
+      expect(error.message).to.not.contain('set-default --propose')
       expect(proposeCaptured.propose).to.have.length(0)
     })
     .it('--secret --propose on create is refused before anything is sent')
+
+  for (const flag of ['--confidential', '--env-var=MY_VAR']) {
+    test
+      .add('handlers', () => server.use(...proposeHandlers()))
+      .stdout()
+      .stderr()
+      .command(['create', 'my.plain', '--type=string', '--value=hello', flag, '--propose'])
+      .catch((error) => {
+        expect(error.message).to.equal(
+          'qfg create --propose cannot carry --secret, --confidential or --env-var yet: a proposed create stores a plain value. Ask someone who can create items to create it, then propose the value with qfg set-default --propose.',
+        )
+        expect(proposeCaptured.propose).to.have.length(0)
+      })
+      .it(`${flag.split('=')[0]} --propose on create keeps its refusal (qfg-8seuf D7 changes only the --secret text)`)
+  }
 
   test
     .add('handlers', () => server.use(...proposeHandlers()))

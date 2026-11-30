@@ -168,8 +168,12 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
     if (!propose.ok) return this.err(propose.error, {key: args.name, phase: 'validation'})
     const proposeOptions = propose.options
     if (proposeOptions && (secret.selected || flags.confidential || flags['env-var'])) {
+      // qfg-8seuf D7: set-default --propose refuses a secret too, so a secret
+      // is told to write directly, as set-default's own refusal says.
       return this.err(
-        'qfg create --propose cannot carry --secret, --confidential or --env-var yet: a proposed create stores a plain value. Ask someone who can create items to create it, then propose the value with qfg set-default --propose.',
+        secret.selected
+          ? `Change requests cannot carry secrets yet; create it directly with qfg create ${args.name} --secret (without --propose / --cr).`
+          : 'qfg create --propose cannot carry --secret, --confidential or --env-var yet: a proposed create stores a plain value. Ask someone who can create items to create it, then propose the value with qfg set-default --propose.',
         {key: args.name, phase: 'validation'},
       )
     }

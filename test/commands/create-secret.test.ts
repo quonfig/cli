@@ -308,7 +308,9 @@ describe('create --secret writes qf1 to secrets/ (qfg-mol-hle PR 3)', function (
     .stderr()
     .command(['create', 'stripe.key', '--secret', `--value=${PLAINTEXT}`, '--propose'])
     .catch((error) => {
-      expect(error.message).to.match(/^qfg create --propose cannot carry --secret/)
+      expect(error.message).to.match(
+        /^Change requests cannot carry secrets yet; create it directly with qfg create stripe\.key --secret \(without --propose \/ --cr\)\.$/,
+      )
       expect(state.requests).to.deep.equal([])
     })
     .it('--propose with --secret is still refused')

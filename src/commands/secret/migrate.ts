@@ -36,8 +36,11 @@ export default class SecretMigrate extends APICommand {
 For every config holding old-format encrypted values (decryptWith), this
 decrypts each value with the old key on this machine and encrypts it to a
 keyset from quonfig.json, writing secrets/<key>.json with the same rules,
-criteria and environments. The configs/ copy is left as it is, so SDKs
-older than the minimum version keep reading it.
+criteria and environments. The configs/ copy is left as it is until
+--cleanup. Over the wire, api-delivery serves only the secrets/ copy, so an
+SDK older than the minimum version gets the raw qf1: text as the value; only
+SDKs older than the minimum version that read a local config directory
+(datadir) still read the configs/ copy.
 
 --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME says which keyset the values opened
 by each old key go to (repeat it per old key). Only env vars named in --map
