@@ -89,6 +89,11 @@ const server = setupServer(
 
 const MAP_ARGS = [`--map=${OLD_DEV_VAR}=QUONFIG_KEYSET`, `--map=${OLD_PROD_VAR}=QUONFIG_KEYSET_PROD`]
 const PLAIN = '--plain-keyset=QUONFIG_KEYSET_PLAIN'
+const PRIVATE_ENV = {
+  QUONFIG_KEYSET: keysets.dev.privateEntry,
+  QUONFIG_KEYSET_PLAIN: keysets.plain.privateEntry,
+  QUONFIG_KEYSET_PROD: keysets.prod.privateEntry,
+}
 const snapshotDirs = () =>
   fs
     .readdirSync(os.tmpdir())
@@ -322,6 +327,7 @@ describe('qfg secret migrate (qfg-8seuf.6)', function () {
           ['delete', `configs/${KEY_CONFIG}.json`],
         ])
         expect(ctx.stdout).to.contain(`Deleted 3 old-format configs/ files (commit ${'c'.repeat(40)})`)
+        expect(ctx.stdout).to.match(/^Deleted:\n {2}configs\/svc\.api-key\.json /m)
         const stored = lastFiles
         for (const f of pushes()[0].files as Array<{beforeJson: string; path: string}>) {
           expect(f.beforeJson).to.equal(stored[f.path])
@@ -345,11 +351,63 @@ describe('qfg secret migrate (qfg-8seuf.6)', function () {
       })
 
     test
+      .env({...OLD_ENV, ...PRIVATE_ENV})
       .stdout()
       .stderr()
-      .command(['secret migrate', '--cleanup', `--map=${OLD_DEV_VAR}=QUONFIG_KEYSET`])
-      .catch((error) => expect(error.message).to.contain('--cleanup takes no --map or --plain-keyset'))
-      .it('--cleanup takes no --map', () => {
+      .do(() => workspace(migrated()))
+      .command(['secret migrate', '--cleanup', ...MAP_ARGS])
+      .it('--cleanup with the --map old keys and the private keys compares every value', (ctx) => {
+        expect(pushes()).to.deep.equal([])
+        expect(ctx.stdout).to.contain('Decrypt check: 5 values match their configs/ copy.')
+        expect(ctx.stdout).to.not.contain('skipped')
+        leakCheck(ctx.stdout, ctx.stderr)
+      })
+
+    test
+      .env({...OLD_ENV, QUONFIG_KEYSET: undefined, QUONFIG_KEYSET_PLAIN: undefined, QUONFIG_KEYSET_PROD: undefined})
+      .stdout()
+      .stderr()
+      .do(() => workspace(migrated()))
+      .command(['secret migrate', '--cleanup', ...MAP_ARGS])
+      .it('--cleanup says, by keyset name, which decrypt checks it skipped', (ctx) => {
+        expect(ctx.stdout).to.contain(
+          'Decrypt check skipped for 1 value on QUONFIG_KEYSET: its private key is not on this machine',
+        )
+        expect(ctx.stdout).to.contain('QUONFIG_KEYSET_PROD: its private key is not on this machine')
+        leakCheck(ctx.stdout, ctx.stderr)
+      })
+
+    test
+      .stdout()
+      .stderr()
+      .do(() => {
+        const files = migrated()
+        files['secrets/svc.api-key.json'] = JSON.stringify({
+          key: 'svc.api-key',
+          type: 'secret',
+          valueType: 'string',
+          default: {rules: []},
+          environments: [],
+        })
+        workspace(files)
+      })
+      .command(['secret migrate', '--cleanup', '--apply'])
+      .catch((error) => {
+        expect(error.message).to.contain('Cannot clean up: nothing was deleted.')
+        expect(error.message).to.contain(
+          'configs/svc.api-key.json: secrets/svc.api-key.json does not hold it: it has no qf1 value at default rule 0',
+        )
+      })
+      .it('refuses a stub secrets/ twin', () => {
+        expect(pushes()).to.deep.equal([])
+      })
+
+    test
+      .stdout()
+      .stderr()
+      .command(['secret migrate', '--cleanup', '--plain-keyset=QUONFIG_KEYSET'])
+      .catch((error) => expect(error.message).to.contain('--cleanup takes no --plain-keyset'))
+      .it('--cleanup takes no --plain-keyset', () => {
         expect(state.requests).to.deep.equal([])
       })
   })

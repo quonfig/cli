@@ -16,18 +16,27 @@
  * that keyset's FIRST public key (spec 7). A plaintext value beside
  * encrypted ones goes to `--plain-keyset`.
  *
+ * A `secrets/` twin counts as the migrated copy only when it is a secret
+ * with a qf1 value at every rule position of the `configs/` copy (the shape
+ * migrate writes). `--cleanup` also decrypts both copies where this machine
+ * holds the keys and refuses any value that differs.
+ *
  * Any problem refuses the whole run before anything is written (as `qfg
  * secret rotate` aborts when a value cannot be decrypted, spec 12): every
  * problem is listed at once.
  */
-import {decrypt as decryptOldFormat} from '../util/encryption.js'
+import {OldFormatDecryptError, decrypt as decryptOldFormat} from '../util/encryption.js'
+import {type DecryptWithSite, decryptWithSites} from '../verify/validate.js'
 import {type EnvLookup, KEYSET_NAME_RE, Qf1Error, encrypt, shownKeysetName} from './qf1.js'
+import {readQf1} from './read-secret.js'
 import {
   SecretDocumentError,
   type SecretDocument,
   assertWritableSecretDocument,
+  parseSecretDocument,
   secretPath,
   secretValue,
+  secretValuesOf,
   serializeSecretDocument,
 } from './secret-doc.js'
 import {readWorkspaceKeysets} from './workspace-keysets.js'
@@ -72,7 +81,16 @@ export type MigrationPlan = {
   skipped: Array<{key: string; reason: string}>
 }
 
-export type CleanupPlan = {deletes: Array<{path: string; reason: string}>}
+/** `--cleanup` reads the old keys of the same `--map` (only the env var half is used) to compare values. */
+export type CleanupOptions = {env: EnvLookup; map: Readonly<Record<string, string>>}
+
+export type CleanupPlan = {
+  /** Values whose two copies decrypt to the same plaintext, and why the rest were not compared. */
+  checks: {matched: number; skipped: string[]}
+  deletes: Array<{path: string; reason: string}>
+  /** Key configs left in place because a remaining value still names them. */
+  kept: Array<{path: string; reason: string}>
+}
 
 type Value = {[member: string]: unknown; decryptWith?: unknown; type?: unknown; value?: unknown}
 type Rule = {[member: string]: unknown; value?: Value}
@@ -83,12 +101,17 @@ type OldDoc = {
   key?: unknown
 }
 
+type OldSecretConfig = {doc: OldDoc; key: string; path: string; sites: DecryptWithSite[]}
+
 const CONFIG_FILE_RE = /^configs\/([^/\\]+)\.json$/
 /** U+FFFD: a value holding it cannot be stored (as for every secret write). */
 const REPLACEMENT_CHARACTER = String.fromCodePoint(0xff_fd)
 const ENV_VAR_RE = /^[A-Z_a-z]\w*$/
+const OLD_KEY_HEX_LENGTH = 64
+const HEX_RE = /^[\dA-Fa-f]*$/
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** Every scope of a document with its rules: default first, then each environment in order. */
 function scopes(doc: OldDoc): Array<{rules: Rule[]; scope: string}> {
@@ -103,44 +126,139 @@ function scopes(doc: OldDoc): Array<{rules: Rule[]; scope: string}> {
 const hasDecryptWith = (v: unknown): boolean =>
   isObject(v) && typeof v.decryptWith === 'string' && v.decryptWith.length > 0
 
-/** The old-format secret configs: `configs/` documents with at least one `decryptWith` value, by key. */
-function oldSecretConfigs(documents: ReadonlyMap<string, string>): Array<{doc: OldDoc; key: string; path: string}> {
-  const out: Array<{doc: OldDoc; key: string; path: string}> = []
+/** Parse a document, or undefined for one that is not a JSON object (the push hook reports those). */
+function parseObject(text: string): OldDoc | undefined {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text)
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  }
+
+  return isObject(doc) ? doc : undefined
+}
+
+/**
+ * The old-format secret configs: `configs/` documents with at least one
+ * non-empty `decryptWith`, wherever qfg-verify looks for one (rules,
+ * weighted values, variants), by key.
+ */
+function oldSecretConfigs(documents: ReadonlyMap<string, string>): OldSecretConfig[] {
+  const out: OldSecretConfig[] = []
   for (const [path, text] of [...documents].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const match = CONFIG_FILE_RE.exec(path)
     if (!match) continue
-    let doc: unknown
-    try {
-      doc = JSON.parse(text)
-    } catch {
-      continue // the push hook reports it
-    }
-
-    if (!isObject(doc)) continue
-    if (scopes(doc).some(({rules}) => rules.some((r) => hasDecryptWith(r?.value)))) {
-      out.push({doc, key: match[1], path})
-    }
+    const doc = parseObject(text)
+    if (!doc) continue
+    const sites = decryptWithSites(doc).filter((s) => s.decryptWith.length > 0)
+    if (sites.length > 0) out.push({doc, key: match[1], path, sites})
   }
 
   return out
 }
 
+/** Old-format values migrate cannot move (lean v1: only plain rule values move), or undefined. */
+function unsupportedSites(sites: DecryptWithSite[]): string | undefined {
+  const where = sites.filter((s) => s.kind !== 'rule').map((s) => s.where)
+  return where.length > 0 ? where.join(', ') : undefined
+}
+
 /** The env vars a key config names for `scope` (its environment's rules if it has them, else default). */
 function namedVars(documents: ReadonlyMap<string, string>, keyConfig: string, scope: string): string[] {
   const text = documents.get(`configs/${keyConfig}.json`)
-  if (text === undefined) return []
-  let doc: OldDoc
-  try {
-    doc = JSON.parse(text) as OldDoc
-  } catch {
-    return []
-  }
-
+  const doc = text === undefined ? undefined : parseObject(text)
+  if (!doc) return []
   const all = scopes(doc)
   const rules = (all.find((s) => s.scope === scope && s.scope !== 'default') ?? all[0]).rules
   return rules
     .map((r) => (isObject(r?.value?.value) ? (r.value.value as {lookup?: unknown}).lookup : undefined))
     .filter((v): v is string => typeof v === 'string')
+}
+
+type OldKeys = {
+  /** --map env var -> its old key, for each one set and well-formed, in --map order. */
+  held: Map<string, string>
+  /** --map env vars not set on this machine. */
+  unset: string[]
+}
+
+/** Read the `--map` env vars (and no other). A malformed one is a problem that names it, never its value. */
+function readOldKeys(env: EnvLookup, map: Readonly<Record<string, string>>, problems: string[]): OldKeys {
+  const keys: OldKeys = {held: new Map(), unset: []}
+  for (const name of Object.keys(map)) {
+    const value = Object.hasOwn(env, name) ? env[name] : undefined
+    if (typeof value !== 'string' || value.length === 0) {
+      keys.unset.push(name)
+      continue
+    }
+
+    if (!HEX_RE.test(value)) {
+      problems.push(`${name} is set but is not an old encryption key: it holds characters that are not hex`)
+    } else if (value.length === OLD_KEY_HEX_LENGTH) {
+      keys.held.set(name, value)
+    } else {
+      problems.push(`${name} is set but is not an old encryption key: it is not 64 hex characters long`)
+    }
+  }
+
+  return keys
+}
+
+type Opened = {from: string; ok: true; plaintext: string} | {ok: false; problem: string; reason: 'format' | 'unopened'}
+
+/** Open an old-format value with the held keys, `first` tried first. */
+function openOld(ciphertext: string, keys: OldKeys, first: string[]): Opened {
+  const order = [...new Set([...first.filter((n) => keys.held.has(n)), ...keys.held.keys()])]
+  for (const name of order) {
+    try {
+      return {from: name, ok: true, plaintext: decryptOldFormat(ciphertext, keys.held.get(name)!)}
+    } catch (error) {
+      if (!(error instanceof OldFormatDecryptError)) throw error
+      if (error.reason === 'format')
+        return {ok: false, problem: 'the value is not old-format ciphertext', reason: 'format'}
+      if (error.reason === 'key') throw error // keys are checked in readOldKeys; this is a bug
+      // 'auth': this key does not open it; try the next
+    }
+  }
+
+  const tried = order.length > 0 ? `tried ${order.join(', ')}` : 'no --map old key is set on this machine'
+  const unset = order.length > 0 && keys.unset.length > 0 ? `; not set: ${keys.unset.join(', ')}` : ''
+  return {ok: false, problem: `no old key on this machine opens it (${tried}${unset})`, reason: 'unopened'}
+}
+
+/**
+ * Why `secrets/<key>.json` (text) is not the migrated copy of `twin`, or
+ * undefined when it is: a `type: "secret"` document for this key with a qf1
+ * value at every rule position (scope and index) of the `configs/` copy.
+ */
+function coverageProblem(key: string, twin: OldDoc, text: string): string | undefined {
+  let secret: SecretDocument
+  try {
+    secret = parseSecretDocument(text, key)
+  } catch (error) {
+    if (!(error instanceof SecretDocumentError)) throw error
+    return error.message
+  }
+
+  const file = secretPath(key)
+  const envs: unknown = secret.environments ?? []
+  if (
+    !isObject(secret.default) ||
+    !Array.isArray(secret.default.rules) ||
+    !Array.isArray(envs) ||
+    !envs.every((e) => isObject(e) && (e.rules === undefined || Array.isArray(e.rules)))
+  ) {
+    return `${file} is not a well-formed secret document`
+  }
+
+  const held = new Set(secretValuesOf(secret).map((v) => `${v.scope}#${v.ruleIndex}`))
+  const missing: string[] = []
+  for (const {rules, scope} of scopes(twin)) {
+    for (const i of rules.keys()) if (!held.has(`${scope}#${i}`)) missing.push(`${scope} rule ${i}`)
+  }
+
+  return missing.length > 0 ? `it has no qf1 value at ${missing.join(', ')}` : undefined
 }
 
 /** Validate `--map OLD_ENV_VAR=KEYSET` entries. Messages name positions only. */
@@ -172,8 +290,12 @@ export function planMigration(input: MigrationInput, options: MigrationOptions):
   const problems: string[] = []
   const {keysets} = readWorkspaceKeysets(input.quonfigJson)
   const recipients = new Map<string, {fingerprint: string; recipient: string}>()
+  if (options.plainKeyset !== undefined && !KEYSET_NAME_RE.test(options.plainKeyset)) {
+    problems.push(`--plain-keyset is not a keyset name (${shownKeysetName(options.plainKeyset)})`)
+  }
+
   const targets = [...new Set([...Object.values(options.map), ...(options.plainKeyset ? [options.plainKeyset] : [])])]
-  for (const name of targets) {
+  for (const name of targets.filter((n) => KEYSET_NAME_RE.test(n))) {
     const keyset = keysets.find((k) => k.name === name)
     if (!keyset) problems.push(`${shownKeysetName(name)} is not a keyset in quonfig.json`)
     else if (keyset.writeKey.ok)
@@ -182,15 +304,10 @@ export function planMigration(input: MigrationInput, options: MigrationOptions):
   }
 
   // Only --map env vars, in --map order; each read once.
-  const held = new Map<string, string>()
-  for (const name of Object.keys(options.map)) {
-    if (!Object.hasOwn(options.env, name)) continue
-    const value = options.env[name]
-    if (typeof value === 'string' && value.length > 0) held.set(name, value)
-  }
+  const keys = readOldKeys(options.env, options.map, problems)
 
   const plan: MigrationPlan = {configs: [], files: [], skipped: []}
-  for (const {doc, key, path} of oldSecretConfigs(input.documents)) {
+  for (const {doc, key, path, sites} of oldSecretConfigs(input.documents)) {
     let target: string
     try {
       target = secretPath(key)
@@ -200,12 +317,38 @@ export function planMigration(input: MigrationInput, options: MigrationOptions):
       continue
     }
 
-    if (input.documents.has(target)) {
-      plan.skipped.push({key, reason: `${target} already exists`})
+    const unsupported = unsupportedSites(sites)
+    if (unsupported) {
+      problems.push(
+        `${key}: old-format values inside weighted values or variants cannot move to secrets/ (${unsupported})`,
+      )
       continue
     }
 
+    const existing = input.documents.get(target)
+    if (existing !== undefined) {
+      const missing = coverageProblem(key, doc, existing)
+      if (missing) problems.push(`${key}: ${target} already exists but does not hold the configs/ copy: ${missing}`)
+      else plan.skipped.push({key, reason: `${target} already exists`})
+      continue
+    }
+
+    // The conditions of qfg-verify's temporary duplicate-key exception (spec
+    // decision 29): without them the push would fail on the duplicate key.
     const before = problems.length
+    if (doc.type !== 'config') {
+      problems.push(
+        `${key}: ${path} is not type "config"; qfg-verify keeps an old copy beside secrets/ only for a config`,
+      )
+    }
+
+    for (const site of sites.filter((s) => !s.confidential)) {
+      problems.push(
+        `${key} ${site.where}: an old-format value must set confidential: true (qfg-verify keeps an old copy beside secrets/ only then)`,
+      )
+    }
+
+    if (problems.length > before) continue
     if (Array.isArray(doc.variants) && doc.variants.length > 0)
       problems.push(`${key}: variants cannot move to secrets/`)
     if (doc.valueType !== 'string') problems.push(`${key}: valueType must be "string" for a secret`)
@@ -215,25 +358,32 @@ export function planMigration(input: MigrationInput, options: MigrationOptions):
     const after = structuredClone(doc) as OldDoc
     after.type = 'secret'
     const values: MigratedValue[] = []
+    let stopped = false
     for (const {rules, scope} of scopes(after)) {
       for (const [i, rule] of rules.entries()) {
-        const where = `${key} ${scope} rule ${i}`
         const value = rule?.value
-        const moved = migrateValue(where, value, {
-          held,
+        const moved = migrateValue(`${key} ${scope} rule ${i}`, value, {
+          keys,
           map: options.map,
           named: hasDecryptWith(value) ? namedVars(input.documents, String(value!.decryptWith), scope) : [],
           plainKeyset: options.plainKeyset,
           problems,
           recipients,
         })
+        if (moved === 'stop') {
+          stopped = true
+          break
+        }
+
         if (!moved) continue
         rule.value = secretValue(moved.qf1) as unknown as Value
         values.push({from: moved.from, keyFingerprint: moved.fingerprint, keyset: moved.keyset, rule: i, scope})
       }
+
+      if (stopped) break
     }
 
-    if (problems.length > before) continue
+    if (stopped || problems.length > before) continue
     try {
       assertWritableSecretDocument(after)
     } catch (error) {
@@ -251,7 +401,7 @@ export function planMigration(input: MigrationInput, options: MigrationOptions):
 }
 
 type ValueContext = {
-  held: ReadonlyMap<string, string>
+  keys: OldKeys
   map: Readonly<Record<string, string>>
   /** Env vars the value's key config names for its scope (tried first). */
   named: string[]
@@ -260,12 +410,16 @@ type ValueContext = {
   recipients: ReadonlyMap<string, {fingerprint: string; recipient: string}>
 }
 
-/** One value as qf1, or undefined after recording why not. */
+/**
+ * One value as qf1; undefined after recording why not; or 'stop' when its
+ * target keyset cannot be written (that keyset's problem is already listed
+ * once, and the rest of the document is not processed).
+ */
 function migrateValue(
   where: string,
-  value: Value | undefined,
+  value: undefined | Value,
   ctx: ValueContext,
-): undefined | {fingerprint: string; from: string; keyset: string; qf1: string} {
+): 'stop' | undefined | {fingerprint: string; from: string; keyset: string; qf1: string} {
   const refuse = (problem: string): undefined => {
     ctx.problems.push(problem)
     return undefined
@@ -278,26 +432,15 @@ function migrateValue(
     return refuse(`${where}: only string values can move to secrets/`)
   }
 
-  let plaintext: string | undefined
+  let plaintext: string
   let from: string
-  let keyset: string | undefined
+  let keyset: string
   if (hasDecryptWith(value)) {
-    const order = [...new Set([...ctx.named.filter((n) => ctx.held.has(n)), ...ctx.held.keys()])]
-    const opened = order.find((name) => {
-      try {
-        plaintext = decryptOldFormat(value.value as string, ctx.held.get(name)!)
-        return true
-      } catch {
-        return false
-      }
-    })
-    if (opened === undefined) {
-      const tried = order.length > 0 ? `tried ${order.join(', ')}` : 'no --map old key is set on this machine'
-      return refuse(`${where}: no old key on this machine opens it (${tried})`)
-    }
-
-    from = opened
-    keyset = ctx.map[opened]
+    const opened = openOld(value.value, ctx.keys, ctx.named)
+    if (!opened.ok) return refuse(`${where}: ${opened.problem}`)
+    plaintext = opened.plaintext
+    from = opened.from
+    keyset = ctx.map[opened.from]
   } else {
     if (!ctx.plainKeyset) return refuse(`${where}: a plaintext value needs --plain-keyset`)
     plaintext = value.value
@@ -305,14 +448,14 @@ function migrateValue(
     keyset = ctx.plainKeyset
   }
 
-  if (plaintext!.includes(REPLACEMENT_CHARACTER)) {
+  const recipient = ctx.recipients.get(keyset)
+  if (!recipient) return 'stop'
+  if (plaintext.includes(REPLACEMENT_CHARACTER)) {
     return refuse(`${where}: the value holds U+FFFD (the replacement character), which cannot be stored`)
   }
 
-  const recipient = ctx.recipients.get(keyset)
-  if (!recipient) return undefined // the keyset problem is already listed
   try {
-    const qf1 = encrypt({keyset, plaintext: plaintext!, recipient: recipient.recipient})
+    const qf1 = encrypt({keyset, plaintext, recipient: recipient.recipient})
     return {fingerprint: recipient.fingerprint, from, keyset, qf1}
   } catch (error) {
     if (!(error instanceof Qf1Error)) throw error
@@ -320,31 +463,141 @@ function migrateValue(
   }
 }
 
-/** The old copies with a `secrets/` twin, and the key configs they name. Throws MigrationRefusal if a twin is missing. */
-export function planCleanup(input: Pick<MigrationInput, 'documents'>): CleanupPlan {
+/** Counts of values whose decrypt check was skipped, by reason. */
+class SkippedChecks {
+  private readonly byReason = new Map<string, number>()
+
+  add(reason: string): void {
+    this.byReason.set(reason, (this.byReason.get(reason) ?? 0) + 1)
+  }
+
+  list(): string[] {
+    return [...this.byReason]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([reason, n]) => reason.replace('{n}', plural(n, 'value')))
+  }
+}
+
+/**
+ * Compare each rule value of the `configs/` copy with the `secrets/` value at
+ * the same position, where this machine holds both keys. Mismatches and
+ * unreadable values are problems; a missing key is a skip, named by keyset.
+ */
+function decryptCheck(
+  path: string,
+  key: string,
+  twin: OldDoc,
+  secretText: string,
+  ctx: {env: EnvLookup; keys: OldKeys; problems: string[]; skipped: SkippedChecks},
+): number {
+  const secret = parseSecretDocument(secretText, key) // shape already checked by coverageProblem
+  const byPosition = new Map(secretValuesOf(secret).map((v) => [`${v.scope}#${v.ruleIndex}`, v.value]))
+  let matched = 0
+  for (const {rules, scope} of scopes(twin)) {
+    for (const [i, rule] of rules.entries()) {
+      const where = `${path}: ${scope} rule ${i}`
+      const old = rule?.value
+      if (!isObject(old) || typeof old.value !== 'string') {
+        ctx.problems.push(`${where}: the configs/ value is not a string value`)
+        continue
+      }
+
+      let was: string
+      if (hasDecryptWith(old)) {
+        const opened = openOld(old.value, ctx.keys, [])
+        if (!opened.ok && opened.reason === 'unopened') {
+          ctx.skipped.add('decrypt check skipped for {n}: no --map old key on this machine opens the configs/ copy')
+          continue
+        }
+
+        if (!opened.ok) {
+          ctx.problems.push(`${where}: the configs/ value: ${opened.problem}`)
+          continue
+        }
+
+        was = opened.plaintext
+      } else {
+        was = old.value
+      }
+
+      const read = readQf1(key, byPosition.get(`${scope}#${i}`), ctx.env)
+      if (read.ok) {
+        if (read.plaintext === was) matched++
+        else ctx.problems.push(`${where}: the secrets/ value does not match the configs/ copy`)
+      } else if ((read.code === 'keyset_missing' || read.code === 'key_not_held') && read.keyset !== undefined) {
+        ctx.skipped.add(
+          `decrypt check skipped for {n} on ${shownKeysetName(read.keyset)}: its private key is not on this machine`,
+        )
+      } else {
+        ctx.problems.push(`${where}: the secrets/ value: ${read.detail}`)
+      }
+    }
+  }
+
+  return matched
+}
+
+/**
+ * The old copies whose `secrets/` twin holds them, and the key configs they
+ * name. Throws MigrationRefusal if a twin is missing, does not cover its
+ * `configs/` copy, or (where this machine holds the keys) differs from it.
+ */
+export function planCleanup(input: Pick<MigrationInput, 'documents'>, options: CleanupOptions): CleanupPlan {
   const problems: string[] = []
   const deletes: CleanupPlan['deletes'] = []
   const keyConfigs = new Set<string>()
-  for (const {doc, key, path} of oldSecretConfigs(input.documents)) {
+  const keys = readOldKeys(options.env, options.map, problems)
+  const skipped = new SkippedChecks()
+  let matched = 0
+  for (const {doc, key, path, sites} of oldSecretConfigs(input.documents)) {
     const twin = `secrets/${key}.json`
-    if (!input.documents.has(twin)) {
+    const unsupported = unsupportedSites(sites)
+    if (unsupported) {
+      problems.push(
+        `${path}: old-format values inside weighted values or variants cannot be checked against secrets/ (${unsupported})`,
+      )
+      continue
+    }
+
+    const secretText = input.documents.get(twin)
+    if (secretText === undefined) {
       problems.push(`${path} holds old-format values but has no ${twin}; run qfg secret migrate --apply first`)
       continue
     }
 
-    deletes.push({path, reason: `old-format copy of ${twin}`})
-    for (const {rules} of scopes(doc)) {
-      for (const r of rules) if (hasDecryptWith(r?.value)) keyConfigs.add(String(r.value!.decryptWith))
+    const missing = coverageProblem(key, doc, secretText)
+    if (missing) {
+      problems.push(`${path}: ${twin} does not hold it: ${missing}`)
+      continue
     }
+
+    matched += decryptCheck(path, key, doc, secretText, {env: options.env, keys, problems, skipped})
+    deletes.push({path, reason: `old-format copy of ${twin}`})
+    for (const site of sites) keyConfigs.add(site.decryptWith)
   }
 
   if (problems.length > 0) throw new MigrationRefusal(problems)
-  for (const name of [...keyConfigs].sort()) {
-    const path = `configs/${name}.json`
-    if (input.documents.has(path) && !deletes.some((d) => d.path === path)) {
-      deletes.push({path, reason: 'old encryption key config'})
+
+  // A key config stays while any document not deleted here still names it.
+  const deleted = new Set(deletes.map((d) => d.path))
+  const stillNamed = new Map<string, string[]>()
+  for (const [path, text] of input.documents) {
+    if (deleted.has(path)) continue
+    const doc = parseObject(text)
+    if (!doc) continue
+    for (const site of decryptWithSites(doc)) {
+      stillNamed.set(site.decryptWith, [...(stillNamed.get(site.decryptWith) ?? []), path])
     }
   }
 
-  return {deletes}
+  const kept: CleanupPlan['kept'] = []
+  for (const name of [...keyConfigs].sort()) {
+    const path = `configs/${name}.json`
+    if (!input.documents.has(path) || deleted.has(path)) continue
+    const users = stillNamed.get(name)
+    if (users) kept.push({path, reason: `still named by decryptWith in ${[...new Set(users)].sort().join(', ')}`})
+    else deletes.push({path, reason: 'old encryption key config'})
+  }
+
+  return {checks: {matched, skipped: skipped.list()}, deletes, kept}
 }

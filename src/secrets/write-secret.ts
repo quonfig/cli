@@ -232,7 +232,8 @@ export function migrateCommitMessage(parts: MigrateCommitParts): SecretCommitMes
 function checkedPath(fn: () => string): string {
   try {
     return fn()
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SecretDocumentError)) throw error
     return bad('not a valid key')
   }
 }

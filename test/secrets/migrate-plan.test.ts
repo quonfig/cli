@@ -7,7 +7,7 @@
 import {expect} from 'chai'
 
 import {MigrationRefusal, parseMapFlags, planCleanup, planMigration} from '../../src/secrets/migrate-plan.js'
-import {decrypt as decryptQf1} from '../../src/secrets/qf1.js'
+import {decrypt as decryptQf1, encrypt} from '../../src/secrets/qf1.js'
 import {assertWritableSecretDocument} from '../../src/secrets/secret-doc.js'
 import {decrypt as decryptOld} from '../../src/util/encryption.js'
 import {
@@ -22,6 +22,7 @@ import {
   mirrorDoc,
   oldKeys,
   oldWorkspace,
+  plainConfigDoc,
 } from './migrate-fixtures.js'
 
 type Doc = {
@@ -219,7 +220,7 @@ describe('secret migrate planner (qfg-8seuf.6)', () => {
         'a value no held old key opens',
         oldWorkspace(),
         {env: {[OLD_DEV_VAR]: oldKeys.dev}, map: MAP, plainKeyset: 'QUONFIG_KEYSET_PLAIN'},
-        /svc\.api-key production rule 0: no old key on this machine opens it \(tried QFG_TEST_OLD_KEY_DEV\)/,
+        /svc\.api-key production rule 0: no old key on this machine opens it \(tried QFG_TEST_OLD_KEY_DEV; not set: QFG_TEST_OLD_KEY_PROD\)/,
       ],
       [
         'a value opened by an env var --map does not name',
@@ -313,7 +314,7 @@ describe('secret migrate planner (qfg-8seuf.6)', () => {
     }
 
     it('deletes every old copy that has a secrets/ twin, and the key config', () => {
-      expect(planCleanup(input(migrated())).deletes).to.deep.equal([
+      expect(planCleanup(input(migrated()), {env: {...OLD_ENV, ...privateEnv}, map: MAP}).deletes).to.deep.equal([
         {path: 'configs/svc.api-key.json', reason: 'old-format copy of secrets/svc.api-key.json'},
         {path: 'configs/svc.mirror-token.json', reason: 'old-format copy of secrets/svc.mirror-token.json'},
         {path: `configs/${KEY_CONFIG}.json`, reason: 'old encryption key config'},
@@ -323,7 +324,7 @@ describe('secret migrate planner (qfg-8seuf.6)', () => {
     it('refuses when an old copy has no secrets/ twin', () => {
       const files = migrated()
       delete files['secrets/svc.mirror-token.json']
-      const error = refusal(() => planCleanup(input(files)))
+      const error = refusal(() => planCleanup(input(files), {env: {...OLD_ENV, ...privateEnv}, map: MAP}))
       expect(error.problems).to.deep.equal([
         'configs/svc.mirror-token.json holds old-format values but has no secrets/svc.mirror-token.json; run qfg secret migrate --apply first',
       ])
@@ -335,8 +336,224 @@ describe('secret migrate planner (qfg-8seuf.6)', () => {
         delete files[p]
       }
 
-      expect(planCleanup(input(files)).deletes).to.deep.equal([])
+      expect(planCleanup(input(files), {env: {}, map: {}}).deletes).to.deep.equal([])
     })
+  })
+
+  describe('review fixes (validator findings on cli#124)', () => {
+    const PLAIN_OPTS = {env: OLD_ENV, map: MAP, plainKeyset: 'QUONFIG_KEYSET_PLAIN'}
+    const allPrivate = {...OLD_ENV, ...privateEnv}
+    const migratedFiles = () => {
+      const p = planMigration(input(oldWorkspace()), PLAIN_OPTS)
+      return oldWorkspace(Object.fromEntries(p.files.map((f) => [f.path, f.afterJson])))
+    }
+
+    const stub = (key: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        key,
+        type: 'secret',
+        valueType: 'string',
+        sendToClientSdk: false,
+        default: {rules: []},
+        environments: [],
+        variants: [],
+        ...extra,
+      })
+
+    // 1. A stub secret must not be trusted as the migrated copy.
+    it('migrate refuses (does not skip) a key whose secrets/ doc is a stub, naming what is missing', () => {
+      const error = refusal(() =>
+        planMigration(input(oldWorkspace({'secrets/svc.api-key.json': stub('svc.api-key')})), PLAIN_OPTS),
+      )
+      expect(error.problems).to.deep.equal([
+        'svc.api-key: secrets/svc.api-key.json already exists but does not hold the configs/ copy: it has no qf1 value at default rule 0, production rule 0, production rule 1',
+      ])
+    })
+
+    it('cleanup refuses a stub secrets/ twin (it would delete the only copy of the values)', () => {
+      const files = migratedFiles()
+      files['secrets/svc.api-key.json'] = stub('svc.api-key')
+      const error = refusal(() => planCleanup(input(files), {env: allPrivate, map: MAP}))
+      expect(error.problems.join('\n')).to.contain(
+        'configs/svc.api-key.json: secrets/svc.api-key.json does not hold it: it has no qf1 value at default rule 0, production rule 0, production rule 1',
+      )
+    })
+
+    it('cleanup refuses a twin that is not type "secret"', () => {
+      const files = migratedFiles()
+      files['secrets/svc.api-key.json'] = JSON.stringify({
+        ...JSON.parse(files['secrets/svc.api-key.json']),
+        type: 'config',
+      })
+      const error = refusal(() => planCleanup(input(files), {env: allPrivate, map: MAP}))
+      expect(error.problems.join('\n')).to.match(/configs\/svc\.api-key\.json: .*not "secret"/)
+    })
+
+    it('cleanup decrypt-checks each value when it holds the keys, and refuses a mismatch', () => {
+      const files = migratedFiles()
+      const doc = JSON.parse(files['secrets/svc.api-key.json'])
+      doc.environments[0].rules[1].value.value = encrypt({
+        keyset: 'QUONFIG_KEYSET_PROD',
+        plaintext: 'FAKE_MIGRATE_some_other_value',
+        recipient: keysets.prod.publicEntry,
+      })
+      files['secrets/svc.api-key.json'] = JSON.stringify(doc)
+      const error = refusal(() => planCleanup(input(files), {env: allPrivate, map: MAP}))
+      expect(error.problems).to.deep.equal([
+        'configs/svc.api-key.json: production rule 1: the secrets/ value does not match the configs/ copy',
+      ])
+      noSentinels(error.message)
+      expect(error.message).to.not.contain('FAKE_MIGRATE_some_other_value')
+    })
+
+    it('cleanup counts every matched value when it holds every key', () => {
+      const p = planCleanup(input(migratedFiles()), {env: allPrivate, map: MAP})
+      expect(p.checks).to.deep.equal({matched: 5, skipped: []})
+    })
+
+    it('cleanup says, by keyset name, when it skipped the decrypt check', () => {
+      const p = planCleanup(input(migratedFiles()), {
+        env: {...OLD_ENV, QUONFIG_KEYSET: keysets.dev.privateEntry},
+        map: MAP,
+      })
+      expect(p.checks.matched).to.equal(1)
+      expect(p.checks.skipped).to.deep.equal([
+        'decrypt check skipped for 1 value on QUONFIG_KEYSET_PLAIN: its private key is not on this machine',
+        'decrypt check skipped for 3 values on QUONFIG_KEYSET_PROD: its private key is not on this machine',
+      ])
+      expect(p.deletes).to.have.length(3)
+    })
+
+    it('cleanup without the old keys skips the check of encrypted values and says so', () => {
+      const p = planCleanup(input(migratedFiles()), {env: privateEnv, map: {}})
+      expect(p.checks).to.deep.equal({
+        matched: 1,
+        skipped: ['decrypt check skipped for 4 values: no --map old key on this machine opens the configs/ copy'],
+      })
+    })
+
+    // 2. An undeclared target keyset: one clear problem, no follow-on noise.
+    it('an undeclared --map keyset gives one problem (a long name truncated), no follow-on errors', () => {
+      const long = `QUONFIG_KEYSET_${'A'.repeat(80)}`
+      const error = refusal(() =>
+        planMigration(input(oldWorkspace()), {...PLAIN_OPTS, map: {...MAP, [OLD_PROD_VAR]: long}}),
+      )
+      expect(error.problems).to.deep.equal([`${long.slice(0, 64)}... is not a keyset in quonfig.json`])
+    })
+
+    it('an invalid --plain-keyset gives one problem and never quotes the name', () => {
+      const error = refusal(() => planMigration(input(oldWorkspace()), {...PLAIN_OPTS, plainKeyset: 'sk_live_x'}))
+      expect(error.problems).to.have.length(1)
+      expect(error.problems[0]).to.match(/--plain-keyset/)
+      expect(error.message).to.not.contain('sk_live_x')
+    })
+
+    // 3. decryptWith inside weighted values or variants.
+    const weighted = (inner: unknown) => ({
+      type: 'weighted_values',
+      value: {weightedValues: [{value: inner, weight: 1}]},
+    })
+    const nested = () => {
+      const old = (apiKeyDoc() as Doc).environments[0].rules[1].value
+      return {
+        ...mirrorDoc(),
+        key: 'svc.nested',
+        default: {rules: [{criteria: [], value: {type: 'string', value: 'x', confidential: true}}]},
+        environments: [{id: 'production', rules: [{criteria: [], value: weighted(old)}]}],
+      }
+    }
+
+    it('migrate refuses decryptWith inside weighted values, naming the key and the place', () => {
+      const error = refusal(() => planMigration(input(oldWorkspace({'configs/svc.nested.json': nested()})), PLAIN_OPTS))
+      expect(error.problems).to.deep.equal([
+        'svc.nested: old-format values inside weighted values or variants cannot move to secrets/ (production rule 0 weighted value 0)',
+      ])
+    })
+
+    it('migrate refuses decryptWith inside a variant', () => {
+      const old = (apiKeyDoc() as Doc).default.rules[0].value
+      const doc = {...plainConfigDoc(), key: 'svc.variant', variants: [{value: old}]}
+      const error = refusal(() => planMigration(input(oldWorkspace({'configs/svc.variant.json': doc})), PLAIN_OPTS))
+      expect(error.problems).to.deep.equal([
+        'svc.variant: old-format values inside weighted values or variants cannot move to secrets/ (variant 0)',
+      ])
+    })
+
+    it('cleanup refuses while a config holds decryptWith inside weighted values', () => {
+      const files = migratedFiles()
+      files['configs/svc.nested.json'] = JSON.stringify(nested())
+      const error = refusal(() => planCleanup(input(files), {env: allPrivate, map: MAP}))
+      expect(error.problems.join('\n')).to.contain(
+        'configs/svc.nested.json: old-format values inside weighted values or variants cannot be checked against secrets/ (production rule 0 weighted value 0)',
+      )
+    })
+
+    it('cleanup keeps a key config that a remaining decryptWith still references', () => {
+      const files = migratedFiles()
+      const old = (apiKeyDoc() as Doc).default.rules[0].value
+      files['feature-flags/ff.legacy.json'] = JSON.stringify({
+        key: 'ff.legacy',
+        type: 'feature_flag',
+        variants: [{value: old}],
+      })
+      const p = planCleanup(input(files), {env: allPrivate, map: MAP})
+      expect(p.deletes.map((d) => d.path)).to.not.include(`configs/${KEY_CONFIG}.json`)
+      expect(p.kept).to.deep.equal([
+        {path: `configs/${KEY_CONFIG}.json`, reason: 'still named by decryptWith in feature-flags/ff.legacy.json'},
+      ])
+    })
+
+    // 5. The verify-exception conditions, checked up front; unset and malformed mapped keys.
+    it('migrate refuses a configs/ doc that is not type "config"', () => {
+      const error = refusal(() =>
+        planMigration(
+          input(oldWorkspace({'configs/svc.api-key.json': {...apiKeyDoc(), type: 'feature_flag'}})),
+          PLAIN_OPTS,
+        ),
+      )
+      expect(error.problems).to.deep.equal([
+        'svc.api-key: configs/svc.api-key.json is not type "config"; qfg-verify keeps an old copy beside secrets/ only for a config',
+      ])
+    })
+
+    it('migrate refuses a decryptWith value without confidential: true', () => {
+      const doc = apiKeyDoc() as Doc
+      delete (doc.default.rules[0].value as {confidential?: boolean}).confidential
+      const error = refusal(() => planMigration(input(oldWorkspace({'configs/svc.api-key.json': doc})), PLAIN_OPTS))
+      expect(error.problems).to.deep.equal([
+        'svc.api-key default rule 0: an old-format value must set confidential: true (qfg-verify keeps an old copy beside secrets/ only then)',
+      ])
+    })
+
+    it('names a --map env var that is not set when no held key opens a value', () => {
+      const error = refusal(() =>
+        planMigration(input(oldWorkspace()), {...PLAIN_OPTS, env: {[OLD_DEV_VAR]: oldKeys.dev}}),
+      )
+      expect(error.problems[0]).to.equal(
+        `svc.api-key production rule 0: no old key on this machine opens it (tried ${OLD_DEV_VAR}; not set: ${OLD_PROD_VAR})`,
+      )
+    })
+
+    for (const [label, bad, wanted] of [
+      [
+        'a non-hex',
+        'z'.repeat(64),
+        `${OLD_DEV_VAR} is set but is not an old encryption key: it holds characters that are not hex`,
+      ],
+      [
+        'a wrong-length',
+        'abc123',
+        `${OLD_DEV_VAR} is set but is not an old encryption key: it is not 64 hex characters long`,
+      ],
+    ] as const) {
+      it(`says so for ${label} mapped key, without echoing it`, () => {
+        const error = refusal(() =>
+          planMigration(input(oldWorkspace()), {...PLAIN_OPTS, env: {...OLD_ENV, [OLD_DEV_VAR]: bad}}),
+        )
+        expect(error.problems).to.include(wanted)
+        expect(error.message).to.not.contain(bad)
+      })
+    }
   })
 
   describe('parseMapFlags', () => {

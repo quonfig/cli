@@ -51,7 +51,11 @@ it cannot move refuses the whole run.
 
 Later, once every service reads secrets/, --cleanup deletes the configs/
 copies that have a secrets/ twin and the old encryption key config, in ONE
-commit (again only with --apply). It refuses while any twin is missing.
+commit (again only with --apply). It refuses while any twin is missing or
+does not hold a qf1 value at every rule of its configs/ copy. Given the same
+--map, it also decrypts both copies where this machine holds the keys and
+refuses any value that differs; it says which checks it skipped. A key
+config another value still names is kept.
 
 The CLI never prints a value or a key: the table shows the scope, the old
 key's env var, and the keyset and key fingerprint each value now uses.`
@@ -59,7 +63,7 @@ key's env var, and the keyset and key fingerprint each value now uses.`
   static examples = [
     '<%= config.bin %> <%= command.id %> --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --plain-keyset QUONFIG_KEYSET',
     '<%= config.bin %> <%= command.id %> --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --plain-keyset QUONFIG_KEYSET --apply',
-    '<%= config.bin %> <%= command.id %> --cleanup --apply',
+    '<%= config.bin %> <%= command.id %> --cleanup --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --apply',
   ]
 
   static flags = {
@@ -69,7 +73,8 @@ key's env var, and the keyset and key fingerprint each value now uses.`
       description: 'delete the configs/ copies that have a secrets/ twin, and the old encryption key config',
     }),
     map: Flags.string({
-      description: 'old key env var and the keyset its values move to (repeat per old key)',
+      description:
+        'old key env var and the keyset its values move to (repeat per old key); with --cleanup, the old keys used to compare values',
       helpValue: 'OLD_ENV_VAR=QUONFIG_KEYSET_NAME',
       multiple: true,
     }),
@@ -84,21 +89,20 @@ key's env var, and the keyset and key fingerprint each value now uses.`
   public async run(): Promise<JsonObj | void> {
     const {flags} = await this.parse(SecretMigrate)
     if (flags.cleanup) {
-      if (flags.map !== undefined || flags['plain-keyset'] !== undefined) {
-        return this.err('--cleanup takes no --map or --plain-keyset')
-      }
+      if (flags['plain-keyset'] !== undefined) return this.err('--cleanup takes no --plain-keyset')
     } else if (flags.map === undefined || flags.map.length === 0) {
       return this.err('--map OLD_ENV_VAR=QUONFIG_KEYSET_NAME is required (one per old key)')
     }
 
-    let map: Record<string, string> = {}
-    if (!flags.cleanup) {
-      try {
-        map = parseMapFlags(flags.map ?? [])
-      } catch (error) {
-        if (error instanceof MigrationRefusal) return this.err(`Cannot migrate: ${error.problems.join('; ')}`)
-        throw error
+    let map: Record<string, string>
+    try {
+      map = parseMapFlags(flags.map ?? [])
+    } catch (error) {
+      if (error instanceof MigrationRefusal) {
+        return this.err(`Cannot ${flags.cleanup ? 'clean up' : 'migrate'}: ${error.problems.join('; ')}`)
       }
+
+      throw error
     }
 
     const verb = flags.cleanup ? 'clean up' : 'migrate'
@@ -121,7 +125,7 @@ key's env var, and the keyset and key fingerprint each value now uses.`
     try {
       const documents = target.snapshot.documents()
       outcome = flags.cleanup
-        ? await this.cleanup(planCleanup({documents}), target, flags.apply)
+        ? await this.cleanup(planCleanup({documents}, {env: process.env, map}), target, flags.apply)
         : await this.migrate(
             planMigration(
               {documents, quonfigJson: target.snapshot.readFile('quonfig.json')},
@@ -154,15 +158,29 @@ key's env var, and the keyset and key fingerprint each value now uses.`
     apply: boolean,
   ): Promise<{json: JsonObj; text: string}> {
     if (plan.deletes.length === 0) {
-      return {json: {applied: false, deletes: []}, text: 'Nothing to clean up: no old-format secret config is left.'}
+      return {
+        json: {applied: false, checks: plan.checks, deletes: [], kept: []} as unknown as JsonObj,
+        text: 'Nothing to clean up: no old-format secret config is left.',
+      }
     }
 
     const table = plan.deletes.map((d) => `  ${d.path}  (${d.reason})`).join('\n')
+    const notes = [
+      ...plan.kept.map((k) => `Kept ${k.path}: ${k.reason}.`),
+      ...(plan.checks.matched > 0
+        ? [
+            `Decrypt check: ${plan.checks.matched} value${plan.checks.matched === 1 ? '' : 's'} match their configs/ copy.`,
+          ]
+        : []),
+      ...plan.checks.skipped.map((s) => `${s.charAt(0).toUpperCase()}${s.slice(1)}.`),
+    ].join('\n')
+    const tail = notes ? `\n\n${notes}` : ''
     const deletes = plan.deletes as unknown as JsonObj[]
+    const json = {checks: plan.checks, deletes, kept: plan.kept} as unknown as JsonObj
     if (!apply) {
       return {
-        json: {applied: false, deletes},
-        text: `Would delete:\n${table}\n\nDry run: nothing was written. Run again with --apply to delete ${plan.deletes.length} files in one commit.`,
+        json: {...json, applied: false},
+        text: `Would delete:\n${table}${tail}\n\nDry run: nothing was written. Run again with --apply to delete ${plan.deletes.length} files in one commit.`,
       }
     }
 
@@ -175,8 +193,8 @@ key's env var, and the keyset and key fingerprint each value now uses.`
       workspaceId: target.workspaceId,
     })
     return {
-      json: {applied: true, commitSha, deletes},
-      text: `${table}\n\n${checkmark} Deleted ${paths.length} old-format configs/ files (commit ${commitSha})`,
+      json: {...json, applied: true, commitSha},
+      text: `Deleted:\n${table}${tail}\n\n${checkmark} Deleted ${paths.length} old-format configs/ files (commit ${commitSha})`,
     }
   }
 

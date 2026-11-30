@@ -150,7 +150,7 @@ describe('migrate writes (qfg-8seuf.6)', () => {
 
     it('deletes exactly the planned files in one push', async () => {
       const files = migrated()
-      const {deletes} = planCleanup({documents: snapshotOf(files).documents()})
+      const {deletes} = planCleanup({documents: snapshotOf(files).documents()}, {env: OLD_ENV, map: MAP})
       await pushWorkspaceFiles(
         {
           files: deletes.map((d) => ({delete: true as const, path: d.path})),
