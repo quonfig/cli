@@ -2417,7 +2417,8 @@ FLAGS
   --apply                                   write the commit (without it, only show what would change)
   --cleanup                                 delete the configs/ copies that have a secrets/ twin, and the old encryption
                                             key config
-  --map=OLD_ENV_VAR=QUONFIG_KEYSET_NAME...  old key env var and the keyset its values move to (repeat per old key)
+  --map=OLD_ENV_VAR=QUONFIG_KEYSET_NAME...  old key env var and the keyset its values move to (repeat per old key); with
+                                            --cleanup, the old keys used to compare values
   --plain-keyset=QUONFIG_KEYSET_NAME        keyset for plaintext values that sit beside encrypted ones in a secret
                                             config
 
@@ -2449,7 +2450,11 @@ DESCRIPTION
 
   Later, once every service reads secrets/, --cleanup deletes the configs/
   copies that have a secrets/ twin and the old encryption key config, in ONE
-  commit (again only with --apply). It refuses while any twin is missing.
+  commit (again only with --apply). It refuses while any twin is missing or
+  does not hold a qf1 value at every rule of its configs/ copy. Given the same
+  --map, it also decrypts both copies where this machine holds the keys and
+  refuses any value that differs; it says which checks it skipped. A key
+  config another value still names is kept.
 
   The CLI never prints a value or a key: the table shows the scope, the old
   key's env var, and the keyset and key fingerprint each value now uses.
@@ -2459,7 +2464,7 @@ EXAMPLES
 
   $ qfg secret migrate --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --plain-keyset QUONFIG_KEYSET --apply
 
-  $ qfg secret migrate --cleanup --apply
+  $ qfg secret migrate --cleanup --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --apply
 ```
 
 _See code: [src/commands/secret/migrate.ts](https://github.com/quonfig/cli/blob/v0.13.0/src/commands/secret/migrate.ts)_
