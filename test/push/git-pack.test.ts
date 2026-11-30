@@ -114,7 +114,17 @@ describe('git-pack: getCurrentBranch', () => {
   })
 })
 
-describe('git-pack: buildPack', () => {
+describe('git-pack: buildPack', function () {
+  // Every test here builds real repos and runs a string of git processes (the
+  // merged-origin/main case: clone, three pushes, fetch, merge, about 20 in
+  // all). On a normal windows-latest runner the slowest takes 1.7-2.3 s, but on
+  // a slow runner the whole block ran ~7x slower (5.9 s for a test that
+  // normally takes 0.85 s) and that case hit the 10 s global limit (cli tests
+  // run 46506370784 attempt 1, qfg-c4sl8). 30 s absorbs a slow runner and still
+  // fails a real hang. Suite-level on purpose: .mocharc.json's 10 s stays the
+  // default everywhere else.
+  this.timeout(30_000)
+
   it('produces a packfile that index-pack accepts when applied to a clone of the base', async () => {
     // Set up: source repo with one commit (the "base"), then add 2 more
     // commits on top. Expected base SHA = first commit. New tip = HEAD.
