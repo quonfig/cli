@@ -148,5 +148,6 @@ export async function chooseKeyset(input: ChooseKeysetInput): Promise<KeysetChoi
 
 /** The stderr / confirm-prompt notice when `--keyset` moves a value to another keyset (plan 3.2 rule 2). */
 export function movedKeysetNotice(key: string, scope: string, from: string, to: string): string {
-  return `Moving ${key} (${scope}) from ${from} to ${to}: runtimes that hold only ${from} will fail to read it.`
+  const [shownFrom, shownTo] = [shownKeysetName(from), shownKeysetName(to)]
+  return `Moving ${key} (${scope}) from ${shownFrom} to ${shownTo}: runtimes that hold only ${shownFrom} will fail to read it.`
 }

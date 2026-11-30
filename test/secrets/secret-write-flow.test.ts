@@ -16,7 +16,12 @@ import {
   serializeSecretDocument,
   setSecretScopeValue,
 } from '../../src/secrets/secret-doc.js'
-import {SecretRefusal, planSecretCreate, planSecretUpdate} from '../../src/secrets/secret-write-flow.js'
+import {
+  SecretRefusal,
+  oldFormatRefusal,
+  planSecretCreate,
+  planSecretUpdate,
+} from '../../src/secrets/secret-write-flow.js'
 import {type WorkspaceSnapshot, cloneWorkspaceSnapshot} from '../../src/secrets/workspace-snapshot.js'
 import {validateFileMap} from '../../src/verify/validate.js'
 import {bareWorkspaceRepo, configDoc, quonfigJson, testKey, tmpDir} from './plumbing-fixtures.js'
@@ -358,11 +363,7 @@ describe('secret write planning (qfg-mol-hle PR 3)', function () {
       })
       const base = {interactive: false, plaintext: PLAINTEXT, replaceTargeting: false, snapshot: snap}
       const cases: Array<[string, string, string]> = [
-        [
-          'legacy.secret',
-          'old_format',
-          'legacy.secret holds old-format encrypted values; move it with `qfg secret migrate` (coming) before changing it',
-        ],
+        ['legacy.secret', 'old_format', oldFormatRefusal('legacy.secret')],
         [
           'plain.config',
           'is_config',

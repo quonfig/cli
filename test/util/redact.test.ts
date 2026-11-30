@@ -69,6 +69,13 @@ describe('redact helper (qfg-38lp)', () => {
     expect(scrubbed).to.contain('a--b--c')
   })
 
+  it('last4 is the last four characters (code points), with control characters escaped (qfg-mol-hle N6)', () => {
+    expect(redactedSummary({plaintext: 'abcdefghij-line\n'}).last4).to.equal('ine\\u000a')
+    expect(redactedSummary({plaintext: 'abcdefghijkl-\u{1F511}'}).last4).to.equal('kl-\u{1F511}')
+    // eslint-disable-next-line no-control-regex
+    expect(redactedDisplay(redactedSummary({plaintext: 'abcdefghijkl\u0007\u001B[2J'}))).to.not.match(/[\u0000-\u001F]/)
+  })
+
   it('a qf1 value is scrubbed as encrypted (left as ciphertext), not hashed as confidential plaintext (qfg-mol-hle PR 4)', () => {
     const qf1 = encrypt({keyset: 'QUONFIG_KEYSET', plaintext: 'FAKE_SCRUB_value_1', recipient: testKey().publicEntry})
     const doc = {default: {rules: [{value: {confidential: true, type: 'string', value: qf1}}]}}

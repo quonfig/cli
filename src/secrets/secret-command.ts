@@ -10,6 +10,7 @@ import type {JsonObj} from '../result.js'
 import type {KeysetChoice} from './choose-keyset.js'
 import type {SecretWritePlan} from './secret-write-flow.js'
 
+import {writeStoredConfigToWorkspace} from '../util/local-config-writer.js'
 import {redactedDisplay} from '../util/redact.js'
 import {KeysetChoiceError} from './choose-keyset.js'
 import {Qf1Error, shownKeysetName} from './qf1.js'
@@ -41,6 +42,15 @@ export const PROPOSE_SECRET_ERROR =
 export const firstSecretNotice = (workspace: string): string =>
   `This is the first secret in ${workspace}. Backend SDKs read secrets only from a minimum version; ` +
   `an older SDK returns the encrypted text as the value. Versions: ${SECRETS_DOCS_URL}`
+
+/** Spec decision 39: a writer rejects, never replaces. U+FFFD in a secret is the trace of a replaced byte. */
+export const REPLACEMENT_CHAR_REFUSAL =
+  'the secret value contains U+FFFD, the replacement character (often what is left of input that was not valid UTF-8), so nothing was written. Pass the exact value as UTF-8.'
+
+/** Refuse a secret value that holds U+FFFD, from any source (--value, env, stdin, the prompt). */
+export function checkSecretPlaintext(plaintext: string): void {
+  if (plaintext.includes('\uFFFD')) throw new SecretCommandError(REPLACEMENT_CHAR_REFUSAL)
+}
 
 /** Q9: a key in both configs/ (old copy) and secrets/ was updated in secrets/ only. */
 export const twinNotice = (twin: string): string =>
@@ -205,6 +215,49 @@ export async function pushPlan(
     workspaceId: target.workspaceId,
   })
   return commitSha
+}
+
+/**
+ * Remove a snapshot after the command's outcome is decided. A failure here
+ * (a locked temp directory) never changes that outcome: after a successful
+ * push the commit has landed. Logged with --verbose only (S1).
+ */
+export async function cleanupQuietly(command: APICommand, snapshot: WorkspaceSnapshot): Promise<void> {
+  try {
+    await snapshot.cleanup()
+  } catch (error) {
+    command.verboseLog(
+      'secrets',
+      `could not remove the workspace snapshot: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
+/**
+ * Mirror a written secret document to QUONFIG_DIR/secrets/ (plan 3.1 step
+ * 10), best effort: the write already landed, so a local failure is only
+ * logged with --verbose.
+ */
+export async function mirrorSecretToDisk(
+  command: APICommand,
+  key: string,
+  afterJson: string,
+  verb: 'Create' | 'Update',
+): Promise<void> {
+  try {
+    const result = await writeStoredConfigToWorkspace({
+      key,
+      storedConfig: JSON.parse(afterJson) as Record<string, unknown>,
+      subdir: 'secrets',
+      verb,
+    })
+    command.verboseLog(
+      'LocalWrite',
+      result ? {committed: result.committed, path: result.filePath} : 'skipped: QUONFIG_DIR not set or not a workspace',
+    )
+  } catch (error) {
+    command.verboseLog('LocalWrite', `Failed to mirror ${key} to disk: ${String(error)}`)
+  }
 }
 
 export {SecretWriteError} from './write-secret.js'

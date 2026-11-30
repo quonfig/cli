@@ -13,12 +13,14 @@ const unformat = (str: string) => str.replaceAll(options.pre, '').replaceAll(opt
 
 type Args = {
   message: string
+  /** Cancels the prompt (see ui/prompt-interrupt.ts); it then resolves to null. */
+  signal?: AbortSignal
   source: (() => string[]) | string[]
 }
 
-const autocomplete = async ({message, source}: Args) => {
+const autocomplete = async ({message, signal, source}: Args) => {
   try {
-    const result = await internalAutocomplete({
+    const prompt = internalAutocomplete({
       message: green(message),
       async source(input: string | undefined) {
         const list = typeof source === 'function' ? source() : source
@@ -27,6 +29,10 @@ const autocomplete = async ({message, source}: Args) => {
         return fuzzy.filter(input ?? '', list, options).map((el) => ({value: el.string}))
       },
     })
+    const cancel = () => (prompt as {cancel?: () => void}).cancel?.()
+    if (signal?.aborted) cancel()
+    signal?.addEventListener('abort', cancel, {once: true})
+    const result = await prompt
 
     return unformat(result)
   } catch {}

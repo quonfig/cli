@@ -24,8 +24,9 @@ const getConfirmation = async ({
 }): Promise<boolean> => {
   if (flags.confirm) return true
 
-  // A caller-supplied context (tests) brings its own streams instead of the TTY.
-  if (!context && !isInteractive(flags)) {
+  // A caller-supplied input stream (tests) stands in for the TTY; a context
+  // that only carries an abort signal does not.
+  if (!context?.input && !isInteractive(flags)) {
     throw new Error(
       'Cannot prompt for confirmation in a non-interactive context. Pass --confirm to skip the confirmation prompt.',
     )

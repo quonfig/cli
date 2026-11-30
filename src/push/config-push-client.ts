@@ -40,9 +40,29 @@ interface OrpcErrorJson {
   status?: number
 }
 
-export const callConfigsPush = async (input: ConfigPushInput, orgSlug: string): Promise<ConfigPushResult> => {
-  const accessToken = await getValidAccessTokenForOrgSlug(orgSlug)
-  const apiUrl = getApiUrl()
+/** Thrown by callConfigsPush when it fails before any request was made (no token, bad key, ...). */
+export class PushNotSentError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PushNotSentError'
+  }
+}
+
+export const callConfigsPush = async (
+  input: ConfigPushInput,
+  orgSlug: string,
+  options: {timeoutMs?: number} = {},
+): Promise<ConfigPushResult> => {
+  let accessToken: string
+  let apiUrl: string
+  let body: string
+  try {
+    accessToken = await getValidAccessTokenForOrgSlug(orgSlug)
+    apiUrl = getApiUrl()
+    body = JSON.stringify({json: input})
+  } catch (error) {
+    throw new PushNotSentError(error instanceof Error ? error.message : String(error))
+  }
 
   const res = await fetch(`${apiUrl}/api/v1/configs/push`, {
     method: 'POST',
@@ -50,7 +70,8 @@ export const callConfigsPush = async (input: ConfigPushInput, orgSlug: string): 
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({json: input}),
+    body,
+    ...(options.timeoutMs === undefined ? {} : {signal: AbortSignal.timeout(options.timeoutMs)}),
   })
 
   if (res.ok) {

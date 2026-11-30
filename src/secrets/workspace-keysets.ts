@@ -9,7 +9,7 @@
  */
 import {type ValidationIssue} from '../verify/validate.js'
 import {readSecretsManifest} from '../verify/secrets.js'
-import {KEYSET_NAME_RE, Qf1Error, keysetFingerprints, parsePublicKeyEntry, fingerprint} from './qf1.js'
+import {KEYSET_NAME_RE, Qf1Error, fingerprint, keysetFingerprints, parsePublicKeyEntry, shownKeysetName} from './qf1.js'
 
 /** The key a write encrypts to, or why this keyset cannot be written to. */
 export type WriteKey = {entry: string; fingerprint: string; ok: true} | {ok: false; problem: string}
@@ -54,7 +54,7 @@ export function readWorkspaceKeysets(quonfigJsonText?: string): WorkspaceKeysets
   const keysets: WorkspaceKeyset[] = []
   for (const [name, keyset] of Object.entries(declared)) {
     if (!KEYSET_NAME_RE.test(name)) continue
-    const where = `quonfig.json secrets.keysets.${name}.publicKeys`
+    const where = `quonfig.json secrets.keysets.${shownKeysetName(name)}.publicKeys`
     const publicKeys = isPlainObject(keyset) && Array.isArray(keyset.publicKeys) ? keyset.publicKeys : []
     const fingerprints: string[] = []
     let writeKey: WriteKey = {ok: false, problem: `${where} is empty`}

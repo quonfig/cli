@@ -128,9 +128,15 @@ export const streamGitNulEntries = (
 
 /**
  * The content of each blob `oids` names, read with one `git cat-file --batch`
- * in `cwd`. Rejects on a missing object or a non-blob reply.
+ * in `cwd`. Rejects on a missing object, a non-blob reply, a reply shorter
+ * than the size it announced, git exiting early (its stdin pipe closing is
+ * an error here, never an unhandled EPIPE), or a timeout (default 2 minutes).
  */
-export const readGitBlobs = (cwd: string, oids: readonly string[]): Promise<Map<string, Buffer>> =>
+export const readGitBlobs = (
+  cwd: string,
+  oids: readonly string[],
+  options: {timeoutMs?: number} = {},
+): Promise<Map<string, Buffer>> =>
   new Promise((resolve, reject) => {
     const out = new Map<string, Buffer>()
     if (oids.length === 0) {
@@ -143,16 +149,29 @@ export const readGitBlobs = (cwd: string, oids: readonly string[]): Promise<Map<
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
+    let settled = false
+    const fail = (error: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.kill()
+      reject(error)
+    }
+
+    const timer = setTimeout(() => fail(new Error('git cat-file timed out')), options.timeoutMs ?? STREAM_TIMEOUT_MS)
     const chunks: Buffer[] = []
     let stderr = ''
     child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => {
       if (stderr.length < 4096) stderr += chunk.toString('utf8')
     })
-    child.on('error', reject)
+    // git may exit before reading every oid (a bad repo): the write then fails with EPIPE.
+    child.stdin.on('error', (error) => fail(new Error(`git cat-file stopped reading its input: ${error.message}`)))
+    child.on('error', fail)
     child.on('close', (code) => {
+      if (settled) return
       if (code !== 0) {
-        reject(new Error(`git cat-file failed (exit ${code}): ${stderr.trim()}`))
+        fail(new Error(`git cat-file failed (exit ${code}): ${stderr.trim()}`))
         return
       }
 
@@ -163,15 +182,24 @@ export const readGitBlobs = (cwd: string, oids: readonly string[]): Promise<Map<
         const header = headerEnd === -1 ? '' : output.subarray(offset, headerEnd).toString('utf8')
         const [replyOid, type, size] = header.split(' ')
         if (replyOid !== oid || type !== 'blob') {
-          reject(new Error(`git cat-file could not read ${oid}: "${header}"`))
+          fail(new Error(`git cat-file could not read ${oid}: "${header}"`))
           return
         }
 
         const start = headerEnd + 1
-        out.set(oid, output.subarray(start, start + Number(size)))
-        offset = start + Number(size) + 1
+        const end = start + Number(size)
+        // The object and its trailing newline must be in the output.
+        if (!Number.isSafeInteger(Number(size)) || end + 1 > output.length || output[end] !== 0x0a) {
+          fail(new Error(`git cat-file reply for ${oid} is truncated`))
+          return
+        }
+
+        out.set(oid, output.subarray(start, end))
+        offset = end + 1
       }
 
+      settled = true
+      clearTimeout(timer)
       resolve(out)
     })
     child.stdin.end(`${oids.join('\n')}\n`)
