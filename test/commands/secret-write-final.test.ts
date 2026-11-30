@@ -285,11 +285,19 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
       })
       .it('D3: when secrets/ cannot be checked it says so and does not suggest an old qfg')
 
-    it('D4: the shared text suggests a one-off npx run of the last old-format writer, not a global downgrade', () => {
+    it('qfg-8seuf D2: the shared text points at qfg secret migrate (shipped), not a later release or an old qfg', () => {
       const text = oldFormatRefusal('db.password')
-      expect(text).to.include('npx @quonfig/cli@0.13.0 set-default db.password')
-      expect(text).to.not.include('npm install -g')
-      expect(text).to.include('`qfg secret migrate`')
+      expect(text).to.equal(
+        'db.password holds old-format encrypted values, which this version of qfg cannot change. ' +
+          'Move them to secrets/ with `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` ' +
+          '(one --map per old key; without --apply it only shows the plan), ' +
+          'then run qfg set-default db.password again.',
+      )
+      // A bare `qfg secret migrate` is refused: --map is required (validator, cli#127).
+      expect(text).to.not.match(/`qfg secret migrate`/)
+      expect(text).to.not.include('later release')
+      expect(text).to.not.include('0.13.0')
+      expect(text).to.not.include('npx')
     })
 
     for (const withSecret of [false, true]) {
@@ -322,6 +330,12 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
     it('D5: the set-default help and the README say what the refusal says', () => {
       expect(SetDefault.description).to.not.include('(coming)')
       expect(SetDefault.description).to.include('qfg secret migrate')
+      // qfg-8seuf D2: migrate ships in this release.
+      expect(SetDefault.description).to.not.include('later release')
+      expect(SetDefault.description).to.not.include('0.13.0')
+      expect(SetDefault.description.replaceAll('\n', ' ')).to.include(
+        'move it to secrets/ with `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` (one --map per old key; without --apply it only shows the plan), then use set-default.',
+      )
       const readme = fs.readFileSync(
         path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'),
         'utf8',

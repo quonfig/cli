@@ -244,7 +244,7 @@ function listed(items: string[], max = 10): string {
   return items.length <= max ? items.join(', ') : `${items.slice(0, max).join(', ')} and ${items.length - max} more`
 }
 
-function localLine(ks: KeysetStatus): string {
+function localLine(ks: KeysetStatus, all: KeysetStatus[]): string {
   const name = shownKeysetName(ks.name)
   switch (ks.local.state) {
     case 'unset':
@@ -257,22 +257,55 @@ function localLine(ks: KeysetStatus): string {
         declared.length === 0
           ? `  ${name} on this machine holds none of these keys`
           : `  ${name} on this machine holds ${declared.join(', ')}`
-      return ks.heldUndeclared.length === 0
-        ? head
-        : `${head}; also ${ks.heldUndeclared.join(', ')}, not in quonfig.json`
+      if (ks.heldUndeclared.length === 0) return head
+      // A key this keyset does not list may still be listed under another one; say which.
+      const shown = ks.heldUndeclared.map((fp) => {
+        const owner = all.find((other) => other !== ks && other.keys.some((k) => k.fingerprint === fp))
+        return owner === undefined ? fp : `${fp} (a key of ${shownKeysetName(owner.name)})`
+      })
+      return `${head}; also ${shown.join(', ')}, ${ks.heldUndeclared.length === 1 ? 'not a key' : 'not keys'} of ${name}`
     }
   }
 }
 
+/**
+ * True when configs/ holds old-format (decryptWith) values and every config
+ * holding them already has its secrets/ copy, as after `qfg secret migrate
+ * --apply`. Only picks the status hint; it is not part of the report.
+ */
+export function oldFormatAllCopied(documents: ReadonlyMap<string, string>): boolean {
+  let any = false
+  for (const [file, text] of documents) {
+    if (!file.startsWith('configs/')) continue
+    let doc: unknown
+    try {
+      doc = JSON.parse(text)
+    } catch {
+      continue
+    }
+
+    if (!isPlainObject(doc) || !decryptWithSites(doc).some((s) => s.decryptWith.length > 0)) continue
+    any = true
+    if (!documents.has(`secrets/${file.slice('configs/'.length)}`)) return false
+  }
+
+  return any
+}
+
+export type FormatSecretStatusOptions = {
+  /** `oldFormatAllCopied` of the same documents: the old-format hint is the cleanup, not migrate. */
+  oldFormatCopied?: boolean
+}
+
 /** The human text of a status report. Names, fingerprints, counts and locations only. */
-export function formatSecretStatus(report: SecretStatusReport): string {
+export function formatSecretStatus(report: SecretStatusReport, options: FormatSecretStatusOptions = {}): string {
   const blocks: string[] = []
   if (report.keysets.length === 0) {
     blocks.push('No keysets in quonfig.json. Create one with: qfg secret create-keyset QUONFIG_KEYSET')
   }
 
   for (const ks of report.keysets) {
-    const lines = [shownKeysetName(ks.name), localLine(ks)]
+    const lines = [shownKeysetName(ks.name), localLine(ks, report.keysets)]
     if (ks.keys.length === 0) lines.push('  no valid public key')
     for (const k of ks.keys) {
       lines.push(
@@ -332,8 +365,11 @@ export function formatSecretStatus(report: SecretStatusReport): string {
   }
 
   if (report.oldFormat.values > 0) {
+    const next = options.oldFormatCopied
+      ? 'Each has its secrets/ copy; once every service reads secrets/, qfg secret migrate --cleanup deletes the configs/ copies.'
+      : 'qfg secret migrate copies them to secrets/.'
     blocks.push(
-      `Old-format values (decryptWith) still in configs/: ${report.oldFormat.values} in ${plural(report.oldFormat.configs, 'config')}. qfg secret migrate copies them to secrets/.`,
+      `Old-format values (decryptWith) still in configs/: ${report.oldFormat.values} in ${plural(report.oldFormat.configs, 'config')}. ${next}`,
     )
   }
 
