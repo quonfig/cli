@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 - 2026-11-30
 
 - **BREAKING (secrets): `--secret` writes the new qf1 format.** `qfg create --secret` and `qfg set-default` on a secret encrypt the value locally to a keyset's public key from `quonfig.json` and commit `secrets/<key>.json` in one push. No private key is needed to write. Old-format values (`decryptWith` + `quonfig.secrets.encryption.key`) are no longer written. `set-default` on a key that still holds old-format values is refused until it is migrated with `qfg secret migrate`. Change requests cannot carry secrets yet, so `--propose` and `--cr` are refused for a secret, including `qfg delete <secret> --propose`. `create --secret --json` now returns `{key, path, scope, commitSha, keysetSource, value}`, where `value` is the redacted summary with `keyset` and `keyFingerprint`. (qfg-mol-hle)
 
