@@ -74,7 +74,7 @@ const environmentsHandler = http.post(`${getApiBase()}/api/v1/environments/list`
 
 // POST /api/v1/evaluations/evaluate - evaluate configs
 // Returns RawConfigWithDependencies[] — raw stored values + dependency pointers.
-// The CLI resolves providedBy (ENV_VAR) and decryptWith locally against its own
+// The CLI resolves providedBy (ENV_VAR) locally (and refuses decryptWith) against its own
 // process.env. See qfg-c7d for the security background.
 const evaluationHandler = http.post(`${getApiBase()}/api/v1/evaluations/evaluate`, async () => {
   const results = [

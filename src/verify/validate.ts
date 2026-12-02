@@ -35,14 +35,14 @@ import {compileSchema, validateAgainstSchema} from './schema-validator.js'
 import {checkRegexV1, REGEX_V1_DOCS_URL} from './regex-dialect.js'
 import {
   checkNoQf1OutsideSecrets,
-  hasLegacyEncryptedRuleValue,
-  isTemporarySecretsDuplicate,
-  type PooledKeyEntry,
   readSecretsManifest,
   reportUncheckableSecrets,
   type SecretsManifestRead,
   validateSecretDocument,
 } from './secrets.js'
+
+/** One document in the case-insensitive key pool (configs/, feature-flags/, segments/, log-levels/, secrets/). */
+type PooledKeyEntry = {dir: string; file: string; key: string; type?: string}
 import {
   DURATION_FORMAT_HINT,
   INT_RANGE_FORMAT_HINT,
@@ -791,7 +791,6 @@ export function validateWorkspace(workspaceDir: string, options: ValidateOptions
         type: config.type,
         dir,
         file: relPath,
-        legacyEncrypted: hasLegacyEncryptedRuleValue(parsed),
       })
     }
   }
@@ -886,7 +885,7 @@ export function validateWorkspace(workspaceDir: string, options: ValidateOptions
 
   // Check for duplicate keys across directories (case-insensitive — see
   // detectDuplicateKeys).
-  const uniqueConfigKeys = detectDuplicateKeys(allConfigs, 'key', issues, isTemporarySecretsDuplicate)
+  const uniqueConfigKeys = detectDuplicateKeys(allConfigs, 'key', issues)
   const uniqueSchemaKeys = detectDuplicateKeys(allSchemaFiles, 'schema key', issues)
 
   stats.uniqueKeysVerified = uniqueConfigKeys + uniqueSchemaKeys
@@ -1127,7 +1126,6 @@ export function validateFileMap(files: Map<string, string>, options: ValidateOpt
       type: config.type,
       dir,
       file: relPath,
-      legacyEncrypted: hasLegacyEncryptedRuleValue(parsed),
     })
     parsedConfigs.push({config, dir, raw: parsed, relPath})
   }
@@ -1179,7 +1177,7 @@ export function validateFileMap(files: Map<string, string>, options: ValidateOpt
   if (secretsManifest.keysets === null) reportUncheckableSecrets(secretDocs, secretsManifest.problem, issues)
 
   // Duplicate keys (case-insensitive — see detectDuplicateKeys).
-  detectDuplicateKeys(allConfigs, 'key', issues, isTemporarySecretsDuplicate)
+  detectDuplicateKeys(allConfigs, 'key', issues)
   detectDuplicateKeys(allSchemaFiles, 'schema key', issues)
 
   const hasErrors = issues.some((i) => i.severity === 'error')
@@ -1442,15 +1440,12 @@ export function validateKey(key: string, file: string, issues: ValidationIssue[]
 //   - all original keys byte-identical -> exact-duplicate message
 //   - they differ only by case        -> case-collision message
 // The audit found 0 such collisions today, so this is a hard error from day one.
-//
-// `isAllowedGroup` carries the ONE temporary exception (configs/ + secrets/,
-// spec 11.6): see isTemporarySecretsDuplicate in secrets.ts, removed by bead
-// qfg-8seuf.20.
+// The temporary configs/ + secrets/ exception (spec 11.6) was removed with
+// the old secret format (qfg-8seuf.20/.21): there are no exceptions.
 function detectDuplicateKeys<T extends {file: string; key: string}>(
   entries: readonly T[],
   label: 'key' | 'schema key',
   issues: ValidationIssue[],
-  isAllowedGroup?: (group: readonly T[]) => boolean,
 ): number {
   const byLowercase = new Map<string, T[]>()
   for (const e of entries) {
@@ -1461,7 +1456,6 @@ function detectDuplicateKeys<T extends {file: string; key: string}>(
   }
   for (const group of byLowercase.values()) {
     if (group.length <= 1) continue
-    if (isAllowedGroup?.(group)) continue
     const files = group.map((g) => g.file).join(', ')
     const originalKeys = group.map((g) => g.key)
     const allIdentical = originalKeys.every((k) => k === originalKeys[0])
@@ -1717,11 +1711,9 @@ interface CycleNode {
 }
 
 /**
- * Reject reference cycles that SDKs recurse through at eval time (qfg-9dxb.11):
- * - segment -> segment via IN_SEG / NOT_IN_SEG criteria;
- * - config -> config via `decryptWith` on a confidential value (the SDKs
- *   resolve the key config's value to decrypt, and follow its decryptWith).
- * An unguarded SDK recurses until the stack overflows (sdk-net: an
+ * Reject segment reference cycles (segment -> segment via IN_SEG / NOT_IN_SEG
+ * criteria), which SDKs recurse through at eval time (qfg-9dxb.11), and every
+ * `decryptWith` (qfg-8seuf.21; see rejectDecryptWith). An unguarded SDK recurses until the stack overflows (sdk-net: an
  * uncatchable StackOverflowException), so a cycle is a hard error at write
  * time. Edges to keys that do not exist are skipped — a missing segment is
  * the reference error above. Each cycle is reported once, on the file of its
@@ -1741,17 +1733,7 @@ function detectReferenceCycles(nodes: CycleNode[], issues: ValidationIssue[]): v
     issues,
   )
 
-  const configKeys = new Set(nodes.map((n) => n.config.key))
-  reportCycles(
-    nodes.map((n) => ({
-      key: n.config.key,
-      relPath: n.relPath,
-      targets: collectDecryptWithReferences(n.raw).filter((ref) => configKeys.has(ref)),
-    })),
-    'decryptWith cycle',
-    'A decryption key config must not itself be decrypted with a config in the cycle',
-    issues,
-  )
+  rejectDecryptWith(nodes, issues)
 }
 
 function reportCycles(
@@ -1798,16 +1780,32 @@ function reportCycles(
   }
 }
 
-/** decryptWith targets of every confidential value in a config's rules and variants. */
-function collectDecryptWithReferences(raw: unknown): string[] {
-  return decryptWithSites(raw)
-    .filter((site) => site.confidential)
-    .map((site) => site.decryptWith)
+/**
+ * `decryptWith` marked an old-format value encrypted with a shared hex key.
+ * Old-format secrets were replaced by qf1 secrets in `secrets/` (qfg-8seuf),
+ * and no current reader decrypts them, so the field is rejected wherever it
+ * appears (spec 11.7, qfg-8seuf.21). `secrets/` documents are left to
+ * checkSecretDocument, which already rejects it there.
+ */
+function rejectDecryptWith(nodes: CycleNode[], issues: ValidationIssue[]): void {
+  for (const n of nodes) {
+    if (n.relPath.startsWith('secrets/')) continue
+    for (const site of decryptWithSites(n.raw)) {
+      issues.push({
+        file: n.relPath,
+        message: `${site.where}: decryptWith is no longer supported (an old-format encrypted value)`,
+        severity: 'error',
+        suggestion:
+          'Store the secret as a qf1 secret in secrets/ (qfg set-default --secret), or convert old-format values with qfg 0.14 (`qfg secret migrate`), then remove decryptWith',
+      })
+    }
+  }
 }
 
-/** One value carrying a string `decryptWith`, and where it sits. */
+/** One value carrying a `decryptWith` member, and where it sits. */
 export type DecryptWithSite = {
   confidential: boolean
+  /** The member's value when it is a string, else ''. */
   decryptWith: string
   /** `rule`: directly a rule value; `weighted`: inside weighted values; `variant`: a variant value. */
   kind: 'rule' | 'variant' | 'weighted'
@@ -1816,9 +1814,9 @@ export type DecryptWithSite = {
 }
 
 /**
- * Every value with a string `decryptWith` in a config's rules (weighted
- * values included) and variants: the places collectDecryptWithReferences
- * scans, so `qfg secret migrate` sees exactly what the cycle check sees.
+ * Every value with a `decryptWith` member in a config's rules (weighted
+ * values included) and variants: what rejectDecryptWith reports and
+ * `qfg secret status` counts.
  */
 export function decryptWithSites(raw: unknown): DecryptWithSite[] {
   const sites: DecryptWithSite[] = []
@@ -1839,8 +1837,9 @@ export function decryptWithSites(raw: unknown): DecryptWithSite[] {
       return
     }
 
-    if (typeof v.decryptWith === 'string') {
-      sites.push({confidential: v.confidential === true, decryptWith: v.decryptWith, kind, where})
+    if (Object.hasOwn(v, 'decryptWith')) {
+      const decryptWith = typeof v.decryptWith === 'string' ? v.decryptWith : ''
+      sites.push({confidential: v.confidential === true, decryptWith, kind, where})
     }
   }
 

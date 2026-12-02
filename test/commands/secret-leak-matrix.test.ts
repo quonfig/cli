@@ -161,13 +161,6 @@ const QF1_ROWS: Row[] = [
     setup: ws(),
   },
   {
-    argv: ['create', 'm.e', '--secret', '--secret-key-name=x.y', `--value=${q(10)}`],
-    fails: true,
-    label: 'create --secret refused: --secret-key-name',
-    sentinels: [q(10)],
-    setup: ws(),
-  },
-  {
     argv: ['create', 'm.f', '--secret', '--keyset', 'QUONFIG_KEYSET', `--value=${q(11)}`],
     fails: true,
     label: 'create --secret: default-tier lookup fails',
@@ -433,8 +426,10 @@ const GROUPS: Array<{
     name: 'get',
     rows: [
       {
+        // qfg-8seuf.21: an old-format value is refused, never decrypted.
         argv: ['get', 'encrypted.config', '--environment=[default]'],
-        label: 'get on a secret',
+        fails: true,
+        label: 'get on an old-format secret (refused)',
         sentinels: ['test-secret'],
       },
       {

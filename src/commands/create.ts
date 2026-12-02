@@ -12,7 +12,6 @@ import {APICommand} from '../index.js'
 import type {ConfigValue} from '@quonfig/node'
 import {JsonObj} from '../result.js'
 import {
-  SECRET_KEY_NAME_ERROR,
   SecretCommandError,
   VALUE_ARGV_WARNING,
   defaultCreateAccess,
@@ -42,7 +41,7 @@ import {LOG_LEVELS, LOG_LEVEL_KEY_PREFIX, isLogLevel} from '../util/log-levels.j
 import {policyAKeyError} from '../util/policy-a-key.js'
 import {RedactedSummary, redactedDisplay, redactedSummary, scrubConfidentialValues} from '../util/redact.js'
 import {notice} from '../util/stderr-notice.js'
-import secretFlags, {SECRET_KEY_NAME_NOTE, parsedSecretFlags} from '../util/secret-flags.js'
+import secretFlags, {parsedSecretFlags} from '../util/secret-flags.js'
 import {INVALID_UTF8_INPUT, resolveValueSource, valueSourceFlags} from '../util/value-source.js'
 
 export default class Create extends APICommand {
@@ -177,14 +176,6 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
         {key: args.name, phase: 'validation'},
       )
     }
-
-    // Plan Q4: --secret-key-name named an old-format key config; a qf1 secret
-    // is encrypted to a keyset instead, so it is an error, not silently ignored.
-    if (secret.selected && secret.keyNameGiven) {
-      return this.err(SECRET_KEY_NAME_ERROR, {key: args.name, phase: 'validation'})
-    }
-
-    if (secret.keyNameGiven && !secret.selected) notice(SECRET_KEY_NAME_NOTE)
 
     if (secret.keyset !== undefined && !secret.selected) {
       return this.err('--keyset applies only to secrets: add --secret', {key: args.name, phase: 'validation'})
@@ -485,7 +476,6 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
       interactive?: boolean
       secret: boolean
       keyset?: string
-      'secret-key-name'?: string
       value?: string
       'value-from-env'?: string
       'value-stdin'?: boolean

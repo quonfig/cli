@@ -73,10 +73,6 @@ export function mapConfigValueToDto(configValue: ConfigValue, valueType: ConfigV
     dto.confidential = true
   }
 
-  if (configValue.decryptWith) {
-    dto.decryptWith = configValue.decryptWith
-  }
-
   return dto
 }
 

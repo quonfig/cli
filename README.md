@@ -148,7 +148,6 @@ script doesn't need to know which env it's running in.
 * [`qfg flag list`](#qfg-flag-list)
 * [`qfg flag show [NAME]`](#qfg-flag-show-name)
 * [`qfg generate`](#qfg-generate)
-* [`qfg generate-new-hex-key`](#qfg-generate-new-hex-key)
 * [`qfg get [NAME]`](#qfg-get-name)
 * [`qfg history NAME`](#qfg-history-name)
 * [`qfg info [NAME]`](#qfg-info-name)
@@ -173,7 +172,6 @@ script doesn't need to know which env it's running in.
 * [`qfg sdk-key list`](#qfg-sdk-key-list)
 * [`qfg sdk-key revoke KEYID`](#qfg-sdk-key-revoke-keyid)
 * [`qfg secret create-keyset KEYSET`](#qfg-secret-create-keyset-keyset)
-* [`qfg secret migrate`](#qfg-secret-migrate)
 * [`qfg secret status`](#qfg-secret-status)
 * [`qfg serve`](#qfg-serve)
 * [`qfg set-default [NAME]`](#qfg-set-default-name)
@@ -977,8 +975,8 @@ Create a new feature flag, config value, or other item.
 USAGE
   $ qfg create NAME [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--confidential]
     [--env-var <value>] [--type boolean-flag|boolean|string|double|int|string-list|json|duration|log_level] [--value
-    <value>] [--value-from-env VAR] [--value-stdin] [--keyset QUONFIG_KEYSET_NAME] [--secret] [--secret-key-name
-    <value>] [--cr <value>] [--description <value>] [--propose] [--title <value>]
+    <value>] [--value-from-env VAR] [--value-stdin] [--keyset QUONFIG_KEYSET_NAME] [--secret] [--cr <value>]
+    [--description <value>] [--propose] [--title <value>]
 
 ARGUMENTS
   NAME  name for your new item (e.g. my.new.flag)
@@ -996,7 +994,6 @@ FLAGS
                                 with rights merges it (no --confirm needed)
   --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext; a value
                                 containing U+FFFD, the replacement character, cannot be stored)
-  --secret-key-name=<value>     no longer used: secrets are encrypted to a keyset from quonfig.json (see --keyset)
   --title=<value>               change request title (with --propose; defaults to a summary of the change)
   --type=<option>               kind of item to create (required, except with --secret, which implies string)
                                 <options: boolean-flag|boolean|string|double|int|string-list|json|duration|log_level>
@@ -1435,29 +1432,6 @@ EXAMPLES
 ```
 
 _See code: [src/commands/generate.ts](https://github.com/quonfig/cli/blob/v0.14.0/src/commands/generate.ts)_
-
-## `qfg generate-new-hex-key`
-
-Generate a new hex key suitable for secrets
-
-```
-USAGE
-  $ qfg generate-new-hex-key [--json] [--interactive] [--no-color] [--verbose]
-
-GLOBAL FLAGS
-  --[no-]interactive  Force interactive mode
-  --json              Format output as json.
-  --no-color          Do not colorize output
-  --verbose           Verbose output
-
-DESCRIPTION
-  Generate a new hex key suitable for secrets
-
-EXAMPLES
-  $ qfg generate-new-hex-key
-```
-
-_See code: [src/commands/generate-new-hex-key.ts](https://github.com/quonfig/cli/blob/v0.14.0/src/commands/generate-new-hex-key.ts)_
 
 ## `qfg get [NAME]`
 
@@ -2456,74 +2430,6 @@ EXAMPLES
 
 _See code: [src/commands/secret/create-keyset.ts](https://github.com/quonfig/cli/blob/v0.14.0/src/commands/secret/create-keyset.ts)_
 
-## `qfg secret migrate`
-
-Move old-format secrets to secrets/ (one-off, side by side).
-
-```
-USAGE
-  $ qfg secret migrate [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--apply] [--cleanup] [--map
-    OLD_ENV_VAR=QUONFIG_KEYSET_NAME...] [--plain-keyset QUONFIG_KEYSET_NAME]
-
-FLAGS
-  --apply                                   write the commit (without it, only show what would change)
-  --cleanup                                 delete the configs/ copies that have a secrets/ twin, and the old encryption
-                                            key config
-  --map=OLD_ENV_VAR=QUONFIG_KEYSET_NAME...  old key env var and the keyset its values move to (repeat per old key); with
-                                            --cleanup, the old keys used to compare values
-  --plain-keyset=QUONFIG_KEYSET_NAME        keyset for plaintext values that sit beside encrypted ones in a secret
-                                            config
-
-GLOBAL FLAGS
-  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
-      --[no-]interactive   Force interactive mode
-      --json               Format output as json.
-      --no-color           Do not colorize output
-      --verbose            Verbose output
-
-DESCRIPTION
-  Move old-format secrets to secrets/ (one-off, side by side).
-
-  For every config holding old-format encrypted values (decryptWith), this
-  decrypts each value with the old key on this machine and encrypts it to a
-  keyset from quonfig.json, writing secrets/<key>.json with the same rules,
-  criteria and environments. The configs/ copy is left as it is until
-  --cleanup. Over the wire, api-delivery serves only the secrets/ copy, so an
-  SDK older than the minimum version gets the raw qf1: text as the value; only
-  SDKs older than the minimum version that read a local config directory
-  (datadir) still read the configs/ copy.
-
-  --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME says which keyset the values opened
-  by each old key go to (repeat it per old key). Only env vars named in --map
-  are read; each value is opened by whichever of them opens it. Plaintext
-  values beside encrypted ones go to --plain-keyset. Every value is encrypted
-  to its keyset's first public key; no private key of a keyset is needed.
-
-  Without --apply nothing is written: the command prints what would change.
-  With --apply it writes ONE commit that only adds secrets/ files. Any value
-  it cannot move refuses the whole run.
-
-  Later, once every service reads secrets/, --cleanup deletes the configs/
-  copies that have a secrets/ twin and the old encryption key config, in ONE
-  commit (again only with --apply). It refuses while any twin is missing or
-  does not hold a qf1 value at every rule of its configs/ copy. Given the same
-  --map, it also decrypts both copies where this machine holds the keys and
-  refuses any value that differs; it says which checks it skipped. A key
-  config another value still names is kept.
-
-  The CLI never prints a value or a key: the table shows the scope, the old
-  key's env var, and the keyset and key fingerprint each value now uses.
-
-EXAMPLES
-  $ qfg secret migrate --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --plain-keyset QUONFIG_KEYSET
-
-  $ qfg secret migrate --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --plain-keyset QUONFIG_KEYSET --apply
-
-  $ qfg secret migrate --cleanup --map QUONFIG_ENCRYPTION_KEY=QUONFIG_KEYSET --map QUONFIG_ENCRYPTION_KEY_PROD=QUONFIG_KEYSET_PROD --apply
-```
-
-_See code: [src/commands/secret/migrate.ts](https://github.com/quonfig/cli/blob/v0.14.0/src/commands/secret/migrate.ts)_
-
 ## `qfg secret status`
 
 Show the workspace's keysets, the keys this machine holds, and values per key.
@@ -2634,8 +2540,8 @@ Set the fallback value for a flag or config in one environment.
 USAGE
   $ qfg set-default [NAME] [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--confidential]
     [--env-var <value>] [--environment <value>] [--replace-targeting] [--value <value>] [--value-from-env VAR]
-    [--value-stdin] [--confirm] [--keyset QUONFIG_KEYSET_NAME] [--secret] [--secret-key-name <value>] [--cr <value>]
-    [--description <value>] [--propose] [--title <value>]
+    [--value-stdin] [--confirm] [--keyset QUONFIG_KEYSET_NAME] [--secret] [--cr <value>] [--description <value>]
+    [--propose] [--title <value>]
 
 ARGUMENTS
   NAME  config/feature-flag/etc. name
@@ -2659,7 +2565,6 @@ FLAGS
                                 them (they stay in git history)
   --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext; a value
                                 containing U+FFFD, the replacement character, cannot be stored)
-  --secret-key-name=<value>     no longer used: secrets are encrypted to a keyset from quonfig.json (see --keyset)
   --title=<value>               change request title (with --propose; defaults to a summary of the change)
   --value=<value>               new default value (for secrets prefer --value-stdin / --value-from-env). An empty value
                                 is allowed with --value=''
@@ -2702,7 +2607,7 @@ DESCRIPTION
   [encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
   Secrets cannot be proposed in a change request yet. A key holding
   old-format encrypted values cannot be changed by this version of qfg:
-  move it to secrets/ with
+  move it to secrets/ with qfg 0.14 (later versions no longer have the command):
   `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` (one --map per old
   key; without --apply it only shows the plan), then use set-default.
   Rotate a secret without the value entering argv / shell history:
@@ -2902,8 +2807,8 @@ Set the fallback value for a flag or config in one environment.
 USAGE
   $ qfg toggle [NAME] [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--confidential]
     [--env-var <value>] [--environment <value>] [--replace-targeting] [--value <value>] [--value-from-env VAR]
-    [--value-stdin] [--confirm] [--keyset QUONFIG_KEYSET_NAME] [--secret] [--secret-key-name <value>] [--cr <value>]
-    [--description <value>] [--propose] [--title <value>]
+    [--value-stdin] [--confirm] [--keyset QUONFIG_KEYSET_NAME] [--secret] [--cr <value>] [--description <value>]
+    [--propose] [--title <value>]
 
 ARGUMENTS
   NAME  config/feature-flag/etc. name
@@ -2927,7 +2832,6 @@ FLAGS
                                 them (they stay in git history)
   --secret                      encrypt the value of this item (string-only; the CLI never prints the plaintext; a value
                                 containing U+FFFD, the replacement character, cannot be stored)
-  --secret-key-name=<value>     no longer used: secrets are encrypted to a keyset from quonfig.json (see --keyset)
   --title=<value>               change request title (with --propose; defaults to a summary of the change)
   --value=<value>               new default value (for secrets prefer --value-stdin / --value-from-env). An empty value
                                 is allowed with --value=''
@@ -2970,7 +2874,7 @@ DESCRIPTION
   [encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
   Secrets cannot be proposed in a change request yet. A key holding
   old-format encrypted values cannot be changed by this version of qfg:
-  move it to secrets/ with
+  move it to secrets/ with qfg 0.14 (later versions no longer have the command):
   `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` (one --map per old
   key; without --apply it only shows the plan), then use set-default.
   Rotate a secret without the value entering argv / shell history:

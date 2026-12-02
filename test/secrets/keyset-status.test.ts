@@ -310,7 +310,7 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
       expect(oldFormatAllCopied(documents())).to.equal(false)
       const text = statusText(ENV_ALL)
       expect(text).to.contain(
-        'Old-format values (decryptWith) still in configs/: 2 in 1 config. qfg secret migrate copies them to secrets/.',
+        'Old-format values (decryptWith) still in configs/: 2 in 1 config. `qfg secret migrate` (qfg 0.14) copies them to secrets/.',
       )
       expect(text).to.not.contain('--cleanup')
     })
@@ -321,7 +321,7 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
       expect(oldFormatAllCopied(docs)).to.equal(true)
       const text = statusText(ENV_ALL, docs)
       expect(text).to.contain(
-        'Old-format values (decryptWith) still in configs/: 2 in 1 config. Each has its secrets/ copy; once every service reads secrets/, qfg secret migrate --cleanup deletes the configs/ copies.',
+        'Old-format values (decryptWith) still in configs/: 2 in 1 config. Each has its secrets/ copy; once every service reads secrets/, `qfg secret migrate --cleanup` (qfg 0.14) deletes the configs/ copies.',
       )
       expect(text).to.not.contain('copies them to secrets/')
     })

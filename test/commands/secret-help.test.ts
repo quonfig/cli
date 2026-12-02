@@ -52,10 +52,10 @@ describe('secret command help (qfg-mol-hle PR 6)', function () {
   }
 
   for (const command of ['create', 'set-default']) {
-    it(`${command} --help documents --keyset and not --secret-key-name as a way to choose a key`, () => {
+    it(`${command} --help documents --keyset and no longer has --secret-key-name (qfg-8seuf.21)`, () => {
       const text = help(command)
       expect(text).to.include('--keyset')
-      expect(text).to.match(/--secret-key-name=<value>\s+no longer used/)
+      expect(text).to.not.include('--secret-key-name')
     })
   }
 

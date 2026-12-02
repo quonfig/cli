@@ -12,12 +12,7 @@ import {expect} from 'chai'
 import type {ConfigPushInput} from '../../src/push/run-push.js'
 
 import {KeysetCommandError, addKeysetToManifest, checkNewKeysetName} from '../../src/secrets/keyset-admin.js'
-import {
-  SecretWriteError,
-  keysetCommitMessage,
-  migrateCommitMessage,
-  pushWorkspaceFiles,
-} from '../../src/secrets/write-secret.js'
+import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../src/secrets/write-secret.js'
 import {quonfigJson, testKey} from './plumbing-fixtures.js'
 
 const PATTERN = '^QUONFIG_KEYSET(_[A-Z0-9]+)*$'
@@ -298,25 +293,6 @@ describe('create-keyset planning (qfg-mol-5l7.1)', () => {
               {delete: true, path: 'secrets/x.json'},
             ],
             message: message(),
-            orgSlug: 'acme',
-            snapshot: snapshotOf(before),
-            workspaceId: WS,
-          },
-          push,
-        ),
-      )
-      expect(error.code).to.equal('invalid_input')
-      expect(sent).to.deep.equal([])
-    })
-
-    it('a migrate message cannot carry a quonfig.json write', async () => {
-      const error = await failure(
-        pushWorkspaceFiles(
-          {
-            files: [
-              {afterJson: addKeysetToManifest(before, 'QUONFIG_KEYSET_PROD', fresh.publicEntry), path: 'quonfig.json'},
-            ],
-            message: migrateCommitMessage({keys: ['a'], verb: 'migrate'}),
             orgSlug: 'acme',
             snapshot: snapshotOf(before),
             workspaceId: WS,

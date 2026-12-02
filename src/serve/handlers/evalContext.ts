@@ -5,7 +5,7 @@
  * same EvalEnvelope shape they get in production. The fields are:
  *
  *   { evaluations: { [key]: {
- *       value: { type, value, confidential?, decryptWith? },
+ *       value: { type, value, confidential? },
  *       configId, configType, valueType, reason,
  *       ruleIndex?, weightedValueIndex?
  *     } },
@@ -37,7 +37,7 @@ export interface EvalResult {
   configType: string
   reason: string
   ruleIndex?: number
-  value: {type: string; value: unknown; confidential?: boolean; decryptWith?: string}
+  value: {type: string; value: unknown; confidential?: boolean}
   valueType: string
   weightedValueIndex?: number
 }
@@ -148,7 +148,6 @@ export async function handleEvalContext(
       reason,
     }
     if (match.value.confidential !== undefined) result.value.confidential = match.value.confidential
-    if (match.value.decryptWith !== undefined) result.value.decryptWith = match.value.decryptWith
     if (reason === 'TARGETING_MATCH' || reason === 'SPLIT') {
       result.ruleIndex = match.ruleIndex
     }

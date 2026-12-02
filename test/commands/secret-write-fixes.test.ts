@@ -488,21 +488,6 @@ describe('secret write commands: fix round (qfg-mol-hle PR 3b)', function () {
     test
       .do(() => {
         resetState()
-        workspace({'quonfig.json': ONE_KEYSET})
-      })
-      .stdout()
-      .stderr()
-      .command(['create', 'plain.key', '--type=string', '--value=x', '--secret-key-name=y'])
-      .catch(() => {})
-      .it('N1: the --secret-key-name note is printed once', (ctx) => {
-        expect(ctx.stderr.split('--secret-key-name no longer applies')).to.have.length(2)
-        // and no other warning about the flag (oclif's `deprecated` printed one per parse)
-        expect(ctx.stderr).to.not.match(/deprecated/i)
-      })
-
-    test
-      .do(() => {
-        resetState()
         workspace({'quonfig.json': '{"workspace": "SENTINEL-CONTENT", oops'})
       })
       .stdout()
