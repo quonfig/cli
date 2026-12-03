@@ -6,14 +6,16 @@ import autocomplete from '../util/autocomplete.js'
 import getEnvironment from '../ui/get-environment.js'
 import isInteractive from '../util/is-interactive.js'
 import nameArg from '../util/name-arg.js'
-import {decrypt} from '../util/encryption.js'
+import {oldFormatMessage} from '../secrets/old-format.js'
 import {isQf1Row, qf1Summary, readQf1} from '../secrets/read-secret.js'
 import {redactedDisplay, redactedSummary} from '../util/redact.js'
 
 // Mirrors sdk-node's RawConfigWithDependencies. The /evaluations/evaluate
 // endpoint returns an array of these (qfg-c7d.2) — raw stored values plus
-// dependency pointers for providedBy / decryptWith chains. ENV_VAR resolution
-// and decryption happen locally on the CLI host, never on the server.
+// dependency pointers for providedBy chains. ENV_VAR resolution and qf1
+// decryption happen locally on the CLI host, never on the server. A
+// `decryptWith` dependency marks an old-format value, which qfg no longer
+// reads (qfg-8seuf.21).
 interface EvaluationMetadata {
   conditionalValueIndex: number
   configRowIndex: number
@@ -151,10 +153,6 @@ the key). To inject secrets into a process, prefer \`qfg run\`.`
     }
 
     let value: unknown = config.value
-    // The stored ciphertext, kept for the redacted fingerprint (the SDK hashes
-    // the ciphertext for encrypted values, qfg-38lp).
-    let ciphertext: string | undefined
-    let decrypted = false
 
     const providedByDep = config.dependencies?.find((dep) => dep.dependencyType === 'providedBy')
 
@@ -178,59 +176,16 @@ the key). To inject secrets into a process, prefer \`qfg run\`.`
       this.logToStderr(`Successfully resolved config '${key}' from env var`)
     }
 
-    const decryptWithDep = config.dependencies?.find((dep) => dep.dependencyType === 'decryptWith')
-
-    if (decryptWithDep && decryptWithDep.config) {
-      const encryptionKeyConfig = decryptWithDep.config
-      const keyProvidedByDep = encryptionKeyConfig.dependencies?.find((dep) => dep.dependencyType === 'providedBy')
-
-      if (keyProvidedByDep) {
-        const envVarName = keyProvidedByDep.source
-        // qfg-38lp: on a redacted read these diagnostics only add noise (and
-        // "Successfully decrypted" reads as if the plaintext was shown), so
-        // they print with --reveal, or with --verbose.
-        const diagnostic = (message: string) => (flags.reveal ? this.logToStderr(message) : this.verboseLog(message))
-        diagnostic(
-          `This config is encrypted by key '${encryptionKeyConfig.key}' that should be found in env var '${envVarName}'`,
-        )
-
-        const encryptionKey = process.env[envVarName]
-
-        if (encryptionKey === undefined) {
-          return this.err(`Environment variable '${envVarName}' is not set. Cannot decrypt config '${key}'.`, {
-            [key]: null,
-            encrypted: true,
-            missingEnvVar: envVarName,
-          })
-        }
-
-        if (typeof value !== 'string') {
-          return this.err(`Config '${key}' is marked decryptWith but its value is not a string.`, {
-            [key]: null,
-            encrypted: true,
-          })
-        }
-
-        try {
-          ciphertext = value
-          value = decrypt(value, encryptionKey)
-          decrypted = true
-          diagnostic(`Successfully decrypted config '${key}'`)
-        } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : String(error)
-          return this.err(`Failed to decrypt config '${key}': ${errorMessage}`, {
-            [key]: null,
-            encrypted: true,
-            error: errorMessage,
-          })
-        }
-      }
+    // qfg-8seuf.21: old-format (decryptWith) values are no longer read. The
+    // ciphertext is never printed.
+    if (config.dependencies?.some((dep) => dep.dependencyType === 'decryptWith')) {
+      return this.err(oldFormatMessage(key), {[key]: null, encrypted: true, error: {code: 'old-format'}})
     }
 
     // qf1 (plan 3.5): a secret row, or any qf1 string, after the providedBy
-    // and decryptWith (old format) branches. Decrypted here with this
-    // machine's QUONFIG_KEYSET* key; the ciphertext is never printed.
-    if (!providedByDep && !decryptWithDep && isQf1Row(config)) {
+    // branch. Decrypted here with this machine's QUONFIG_KEYSET* key; the
+    // ciphertext is never printed.
+    if (!providedByDep && isQf1Row(config)) {
       const read = readQf1(key, value, process.env)
       if (flags.reveal) {
         if (!read.ok) {
@@ -254,16 +209,9 @@ the key). To inject secrets into a process, prefer \`qfg run\`.`
       return this.ok(redactedDisplay(summary), {[key]: summary})
     }
 
-    const isSecret = Boolean(decryptWithDep) || config.confidential === true
-
-    if (isSecret && !flags.reveal) {
+    if (config.confidential === true && !flags.reveal) {
       // qfg-38lp: never print a secret's plaintext unless asked to.
-      const summary = decryptWithDep
-        ? redactedSummary({
-            ciphertext: ciphertext ?? String(value),
-            plaintext: decrypted ? String(value) : undefined,
-          })
-        : redactedSummary({plaintext: typeof value === 'string' ? value : JSON.stringify(value)})
+      const summary = redactedSummary({plaintext: typeof value === 'string' ? value : JSON.stringify(value)})
 
       this.logToStderr(
         `${key} is ${summary.encrypted ? 'a secret' : 'confidential'}: value redacted. ` +

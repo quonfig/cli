@@ -285,11 +285,11 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
       })
       .it('D3: when secrets/ cannot be checked it says so and does not suggest an old qfg')
 
-    it('qfg-8seuf D2: the shared text points at qfg secret migrate (shipped), not a later release or an old qfg', () => {
+    it("qfg-8seuf D2/.21: the shared text points at qfg 0.14's qfg secret migrate, not a later release", () => {
       const text = oldFormatRefusal('db.password')
       expect(text).to.equal(
         'db.password holds old-format encrypted values, which this version of qfg cannot change. ' +
-          'Move them to secrets/ with `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` ' +
+          'Move them to secrets/ with qfg 0.14 (later versions no longer have the command): `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` ' +
           '(one --map per old key; without --apply it only shows the plan), ' +
           'then run qfg set-default db.password again.',
       )
@@ -330,11 +330,11 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
     it('D5: the set-default help and the README say what the refusal says', () => {
       expect(SetDefault.description).to.not.include('(coming)')
       expect(SetDefault.description).to.include('qfg secret migrate')
-      // qfg-8seuf D2: migrate ships in this release.
+      // qfg-8seuf.21: migrate was removed after 0.14; the text names 0.14.
       expect(SetDefault.description).to.not.include('later release')
       expect(SetDefault.description).to.not.include('0.13.0')
       expect(SetDefault.description.replaceAll('\n', ' ')).to.include(
-        'move it to secrets/ with `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` (one --map per old key; without --apply it only shows the plan), then use set-default.',
+        'move it to secrets/ with qfg 0.14 (later versions no longer have the command): `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` (one --map per old key; without --apply it only shows the plan), then use set-default.',
       )
       const readme = fs.readFileSync(
         path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'),
@@ -356,40 +356,9 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
         '--confirm',
         '--secret-key-name=x',
       ])
-      .catch((error) => expect(error.message).to.match(/--secret-key-name no longer applies\. Use --keyset\.$/))
-      .it('set-default <secret> --secret-key-name prints only the error', (ctx) => {
+      .catch((error) => expect(error.message).to.match(/Nonexistent flag: --secret-key-name/))
+      .it('set-default --secret-key-name is no longer a flag (qfg-8seuf.21)', (ctx) => {
         expect(ctx.stderr).to.not.include('Note: --secret-key-name')
-      })
-
-    test
-      .do(() => {
-        resetState()
-        workspace({'configs/plain.config.json': '{}', 'quonfig.json': TWO_KEYSETS})
-        state.listed = [{key: 'plain.config', type: 'config', valueType: 'string'}]
-        state.documents = {
-          'plain.config': {
-            commitSha: 'a'.repeat(40),
-            default: {rules: [{criteria: [{operator: 'ALWAYS_TRUE'}], value: {type: 'string', value: 'p'}}]},
-            environments: [],
-            key: 'plain.config',
-            type: 'config',
-            valueType: 'string',
-          },
-        }
-      })
-      .stdout()
-      .stderr()
-      .command([
-        'set-default',
-        'plain.config',
-        '--environment=production',
-        '--value=x',
-        '--confirm',
-        '--secret-key-name=x',
-      ])
-      .catch(() => {})
-      .it('set-default <plain config> --secret-key-name prints the note once', (ctx) => {
-        expect(ctx.stderr.split('Note: --secret-key-name no longer applies')).to.have.length(2)
       })
 
     for (const [label, files, message] of [

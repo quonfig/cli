@@ -270,8 +270,8 @@ function localLine(ks: KeysetStatus, all: KeysetStatus[]): string {
 
 /**
  * True when configs/ holds old-format (decryptWith) values and every config
- * holding them already has its secrets/ copy, as after `qfg secret migrate
- * --apply`. Only picks the status hint; it is not part of the report.
+ * holding them already has its secrets/ copy, as after qfg 0.14's `qfg secret
+ * migrate --apply`. Only picks the status hint; it is not part of the report.
  */
 export function oldFormatAllCopied(documents: ReadonlyMap<string, string>): boolean {
   let any = false
@@ -366,8 +366,8 @@ export function formatSecretStatus(report: SecretStatusReport, options: FormatSe
 
   if (report.oldFormat.values > 0) {
     const next = options.oldFormatCopied
-      ? 'Each has its secrets/ copy; once every service reads secrets/, qfg secret migrate --cleanup deletes the configs/ copies.'
-      : 'qfg secret migrate copies them to secrets/.'
+      ? 'Each has its secrets/ copy; once every service reads secrets/, `qfg secret migrate --cleanup` (qfg 0.14) deletes the configs/ copies.'
+      : '`qfg secret migrate` (qfg 0.14) copies them to secrets/.'
     blocks.push(
       `Old-format values (decryptWith) still in configs/: ${report.oldFormat.values} in ${plural(report.oldFormat.configs, 'config')}. ${next}`,
     )

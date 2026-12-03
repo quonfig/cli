@@ -1,7 +1,6 @@
 import {Config} from '@oclif/core/lib/interfaces/index.js'
 
 import Create from './commands/create.js'
-import GenerateNewHexKey from './commands/generate-new-hex-key.js'
 import Get from './commands/get.js'
 import Info from './commands/info.js'
 import List from './commands/list.js'
@@ -20,21 +19,14 @@ const convertToKebabCase = (text: string) =>
     .toLowerCase()
 
 type SuggestedCommand = {
-  command:
-    | typeof Create
-    | typeof GenerateNewHexKey
-    | typeof Get
-    | typeof Info
-    | typeof List
-    | typeof Override
-    | typeof SetDefault
+  command: typeof Create | typeof Get | typeof Info | typeof List | typeof Override | typeof SetDefault
   description: string
   displayCommandName: string
   id: string
   implicitFlags: string[]
 }
 
-const commands: SuggestedCommand[] = [SetDefault, GenerateNewHexKey, Create, Get, Info, Override, List].map(
+const commands: SuggestedCommand[] = [SetDefault, Create, Get, Info, Override, List].map(
   (command): SuggestedCommand => {
     const id = convertToKebabCase(command.name)
     return {
@@ -178,8 +170,9 @@ export const getFlags = async (
       if (arg.type === 'boolean') {
         inputs.push(`--${key}`)
       } else {
+        // The flags are a union of every suggested command's flags; each is an Arg at runtime.
         // eslint-disable-next-line no-await-in-loop
-        const value = await promptForInput(arg, key, commandId, command)
+        const value = await promptForInput(arg as Arg, key, commandId, command)
         inputs.push(`--${key}=${value}`)
       }
     }

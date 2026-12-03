@@ -173,8 +173,12 @@ describe('qf1 secret reads (qfg-mol-hle PR 4)', function () {
       .stdout()
       .stderr()
       .command(['get', 'old.secret', '--environment=production', '--reveal'])
-      .it('an old decryptWith row still decrypts the old way', (ctx) => {
-        expect(ctx.stdout.trim()).to.equal(OLD_PLAINTEXT)
+      .catch((error) => {
+        expect(error.message).to.include('old-format encrypted value (decryptWith)')
+        expect(error.message).to.not.include(OLD_PLAINTEXT)
+      })
+      .it('qfg-8seuf.21: an old decryptWith row is refused, even with its old key set', (ctx) => {
+        expect(ctx.stdout).to.not.include(OLD_PLAINTEXT)
       })
   })
 
@@ -201,8 +205,13 @@ describe('qf1 secret reads (qfg-mol-hle PR 4)', function () {
         '--',
         ...childChecks({DB: PLAINTEXT, OLD: OLD_PLAINTEXT}),
       ])
-      .catch((error) => expect(childExit(error)).to.equal(0))
-      .it('an unmigrated decryptWith row next to a secret row: both resolve')
+      .catch((error) => {
+        expect(childExit(error)).to.equal(undefined)
+        expect(error.message).to.include('old-format encrypted value (decryptWith)')
+      })
+      .it('qfg-8seuf.21: an unmigrated decryptWith row fails the run before spawn', (ctx) => {
+        expect(ctx.stdout + ctx.stderr).to.not.include(OLD_PLAINTEXT)
+      })
 
     test
       .do(() => resetReadState([rows.oldFormat]))
@@ -210,8 +219,11 @@ describe('qf1 secret reads (qfg-mol-hle PR 4)', function () {
       .stdout()
       .stderr()
       .command(['run', '--env=OLD=old.secret', '--environment=production', '--', ...childChecks({OLD: OLD_PLAINTEXT})])
-      .catch((error) => expect(childExit(error)).to.equal(0))
-      .it('new qfg against an old server decrypts the configs/ copy the old way')
+      .catch((error) => {
+        expect(childExit(error)).to.equal(undefined)
+        expect(error.message).to.include('old-format encrypted value (decryptWith)')
+      })
+      .it('qfg-8seuf.21: new qfg against an old server refuses the configs/ copy')
 
     test
       .do(() => resetReadState([rows.oldFormat]))

@@ -296,12 +296,11 @@ describe('create --secret writes qf1 to secrets/ (qfg-mol-hle PR 3)', function (
       `--value=${PLAINTEXT}`,
     ])
     .catch((error) => {
-      expect(error.message).to.equal(
-        'qf1 secrets are encrypted to a keyset from quonfig.json; --secret-key-name no longer applies. Use --keyset.',
-      )
+      // qfg-8seuf.21: the flag was removed; oclif refuses it before anything runs.
+      expect(error.message).to.match(/Nonexistent flag: --secret-key-name/)
       expect(state.requests).to.deep.equal([])
     })
-    .it('--secret-key-name with --secret is an error (Q4)')
+    .it('--secret-key-name is no longer a flag (qfg-8seuf.21)')
 
   test
     .stdout()

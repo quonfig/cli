@@ -32,9 +32,6 @@ export const SECRETS_DOCS_URL = 'https://docs.quonfig.com/docs/explanations/feat
 export const VALUE_ARGV_WARNING =
   'Warning: --value puts the secret in argv and shell history; prefer --value-stdin or --value-from-env.'
 
-export const SECRET_KEY_NAME_ERROR =
-  'qf1 secrets are encrypted to a keyset from quonfig.json; --secret-key-name no longer applies. Use --keyset.'
-
 export const PROPOSE_SECRET_ERROR =
   'Change requests cannot carry secrets yet; write it directly with qfg set-default --secret (without --propose / --cr).'
 
@@ -60,7 +57,7 @@ export function checkSecretPlaintext(plaintext: string): void {
 export const twinNotice = (twin: string): string =>
   `Note: ${twin} (old format) was not changed. Over the wire, api-delivery serves only the secrets/ copy; ` +
   'only SDKs older than the minimum version that read a local config directory (datadir) still read this one, ' +
-  'until qfg secret migrate --cleanup removes it.'
+  'until `qfg secret migrate --cleanup` (qfg 0.14) removes it.'
 
 /** `[encrypted *****3fa9c, 51 chars, ends …a1b2] on QUONFIG_KEYSET_PROD (key 9c1e2f3a)` */
 export const encryptedPhrase = (plan: SecretWritePlan): string =>

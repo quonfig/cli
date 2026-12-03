@@ -1654,13 +1654,20 @@ describe('reference cycle detection (qfg-9dxb.11)', () => {
     })
   })
 
+  // qfg-8seuf.21: decryptWith (the old secret format) is rejected outright,
+  // wherever it sits; the cycle check it replaced is gone.
   describe('decryptWith', () => {
-    it('rejects a key config decrypted with itself', () => {
-      const map = files({'configs/enc-key.json': config('enc-key', secret('enc-key', 'enc-key'))})
-      expect(errorsBothPaths(map)).to.deep.equal(['configs/enc-key.json: decryptWith cycle: enc-key -> enc-key'])
+    const OLD = 'decryptWith is no longer supported (an old-format encrypted value)'
+
+    it('rejects a secret decrypted with a plain key config', () => {
+      const map = files({
+        'configs/a.secret.json': config('a.secret', secret('a.secret', 'enc-key')),
+        'configs/enc-key.json': config('enc-key', {type: 'string', value: 'plaintext-key'}),
+      })
+      expect(errorsBothPaths(map)).to.deep.equal([`configs/a.secret.json: default rule 0: ${OLD}`])
     })
 
-    it('rejects a cycle reached through an environment rule and a weighted value', () => {
+    it('rejects it in an environment rule, a weighted value, and on a non-confidential value', () => {
       const map = files({
         'configs/key-a.json': config(
           'key-a',
@@ -1677,23 +1684,18 @@ describe('reference cycle detection (qfg-9dxb.11)', () => {
           },
           {variants: [{value: {type: 'string', value: 'ciphertext'}}]},
         ),
+        'configs/key-c.json': config('key-c', secret('key-c', 'key-c', {confidential: false})),
       })
-      expect(errorsBothPaths(map)).to.deep.equal(['configs/key-a.json: decryptWith cycle: key-a -> key-b -> key-a'])
+      expect(errorsBothPaths(map)).to.deep.equal([
+        `configs/key-a.json: production rule 0: ${OLD}`,
+        `configs/key-b.json: default rule 0 weighted value 0: ${OLD}`,
+        `configs/key-c.json: default rule 0: ${OLD}`,
+      ])
     })
 
-    it('accepts a secret decrypted with a plain key config', () => {
-      const map = files({
-        'configs/a.secret.json': config('a.secret', secret('a.secret', 'enc-key')),
-        'configs/enc-key.json': config('enc-key', {type: 'string', value: 'plaintext-key'}),
-      })
-      expect(errorsBothPaths(map)).to.deep.equal([])
-    })
-
-    it('ignores decryptWith on a non-confidential value (SDKs do not follow it)', () => {
-      const map = files({
-        'configs/enc-key.json': config('enc-key', secret('enc-key', 'enc-key', {confidential: false})),
-      })
-      expect(errorsBothPaths(map)).to.deep.equal([])
+    it('rejects a decryptWith that is not a string', () => {
+      const map = files({'configs/a.json': config('a', {type: 'string', value: 'x', decryptWith: 7})})
+      expect(errorsBothPaths(map)).to.deep.equal([`configs/a.json: default rule 0: ${OLD}`])
     })
   })
 })

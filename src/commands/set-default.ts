@@ -17,7 +17,6 @@ import {APICommand} from '../index.js'
 import {JsonObj} from '../result.js'
 import {
   PROPOSE_SECRET_ERROR,
-  SECRET_KEY_NAME_ERROR,
   SecretCommandError,
   VALUE_ARGV_WARNING,
   encryptedPhrase,
@@ -64,7 +63,7 @@ import {
 } from '../util/rules.js'
 import {RedactedSummary, redactedDisplay, redactedSummary} from '../util/redact.js'
 import {notice} from '../util/stderr-notice.js'
-import secretFlags, {SECRET_KEY_NAME_NOTE, Secret, parsedSecretFlags} from '../util/secret-flags.js'
+import secretFlags, {Secret, parsedSecretFlags} from '../util/secret-flags.js'
 import {INVALID_UTF8_INPUT, resolveValueSource, valueSourceFlags} from '../util/value-source.js'
 
 /** Every stored rule value of a document, default and per-environment. */
@@ -120,7 +119,7 @@ fingerprint and a redacted summary like
 [encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
 Secrets cannot be proposed in a change request yet. A key holding
 old-format encrypted values cannot be changed by this version of qfg:
-move it to secrets/ with
+move it to secrets/ with qfg 0.14 (later versions no longer have the command):
 \`qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME\` (one --map per old
 key; without --apply it only shows the plan), then use set-default.
 Rotate a secret without the value entering argv / shell history:
@@ -195,7 +194,6 @@ To target specific organizations or users, write rules on their KEY
     const {args, flags} = await this.parse(SetDefault)
 
     const secret = parsedSecretFlags(flags)
-    if (secret.selected && secret.keyNameGiven) return this.err(SECRET_KEY_NAME_ERROR)
 
     // qfg-5bjew.37: --propose / --cr <n> send the same document to
     // changeRequests.propose instead of the update route.
@@ -328,8 +326,6 @@ To target specific organizations or users, write rules on their KEY
     }
 
     if (secret.keyset !== undefined) return this.err('--keyset applies only to secrets')
-    // Only now is this known to be a non-secret write (a secret refuses the flag instead).
-    if (secret.keyNameGiven) notice(SECRET_KEY_NAME_NOTE)
 
     let proposeContext: ProposeContext | undefined
     if (proposeOptions) {
@@ -532,12 +528,10 @@ To target specific organizations or users, write rules on their KEY
   private secretFlagRefusal(
     flags: {confidential?: boolean; 'env-var'?: string},
     proposeOptions: ProposeOptions | undefined,
-    secret: Secret,
   ): string | undefined {
     if (flags['env-var']) return 'secrets hold an encrypted value; --env-var does not apply to a secret'
     if (flags.confidential === false) return 'secrets are always confidential; --no-confidential does not apply'
     if (proposeOptions) return PROPOSE_SECRET_ERROR
-    if (secret.keyNameGiven) return SECRET_KEY_NAME_ERROR
     return undefined
   }
 
@@ -584,7 +578,7 @@ To target specific organizations or users, write rules on their KEY
   }): Promise<JsonObj | void> {
     const fallbackText =
       mode === 'unlisted' ? `Could not find config named ${key}` : `Failed to change default: ${oldFormatRefusal(key)}`
-    const refusal = this.secretFlagRefusal(flags, proposeOptions, secret)
+    const refusal = this.secretFlagRefusal(flags, proposeOptions)
     if (mode === 'explicit' && refusal) return this.err(refusal, {key})
 
     let target: Awaited<ReturnType<typeof openCommandSnapshot>>

@@ -3,7 +3,7 @@
  * app-quonfig's existing `configs.push` route, locked to the snapshot it was
  * built from. Bead qfg-mol-hle, plan section 0 and Q1. Every write is
  * exactly the files its commit message names: one secret (create, set or
- * delete), the `qfg secret migrate` batches, or `quonfig.json` gaining one
+ * delete) or `quonfig.json` gaining one
  * keyset (`qfg secret create-keyset`, bead qfg-mol-5l7.1). A `quonfig.json`
  * write under any other message is refused. The preflight below validates
  * every `quonfig.json` change against the push hook's rules.
@@ -80,19 +80,13 @@ type SingleIssued = {
 }
 
 /**
- * `qfg secret migrate` (bead qfg-8seuf.6): `migrate` adds exactly these
- * `secrets/` files; `cleanup` deletes exactly these `configs/` files.
- */
-type BatchIssued = {files: ReadonlySet<string>; text: string; verb: 'cleanup' | 'migrate'}
-
-/**
  * `qfg secret create-keyset` (bead qfg-mol-5l7.1): `quonfig.json` gains
  * `secrets.keysets.<keyset>` = `{publicKeys: [publicKey]}` and nothing else
  * changes. Only the PUBLIC entry is held; the text names its fingerprint.
  */
 type KeysetIssued = {keyset: string; publicKey: string; text: string; verb: 'create-keyset'}
 
-type IssuedMessage = BatchIssued | KeysetIssued | SingleIssued
+type IssuedMessage = KeysetIssued | SingleIssued
 
 const ISSUED_MESSAGES = new WeakMap<object, IssuedMessage>()
 
@@ -197,61 +191,6 @@ export function secretCommitMessage(parts: CommitParts): SecretCommitMessage {
   return message
 }
 
-const CONFIG_FILE_RE = /^configs\/([^/\\]+)\.json$/
-
-export type MigrateCommitParts = {keys: string[]; verb: 'migrate'} | {paths: string[]; verb: 'cleanup'}
-
-/**
- * The commit messages of `qfg secret migrate` (bead qfg-8seuf.6): `qfg: secret
- * migrate: add secrets/ copies of N old-format secrets` (exactly
- * `secrets/<key>.json` for each key, each added) and `qfg: secret migrate
- * --cleanup: delete N old-format configs/ files` (exactly these
- * `configs/<key>.json` paths, each deleted). Keys follow the push hook's key
- * rules; nothing else can be carried in.
- */
-export function migrateCommitMessage(parts: MigrateCommitParts): SecretCommitMessage {
-  if (typeof parts !== 'object' || parts === null) bad('no parts')
-  const p = parts as Record<string, unknown>
-  const verb = p.verb
-  if (verb !== 'migrate' && verb !== 'cleanup') bad('unknown verb')
-  const list = verb === 'migrate' ? p.keys : p.paths
-  if (!Array.isArray(list) || list.length === 0) bad('nothing to name')
-  const files = new Set<string>()
-  for (const item of [...list] as unknown[]) {
-    if (typeof item !== 'string') bad('not a key')
-    let file: string
-    if (verb === 'migrate') {
-      file = checkedPath(() => secretPath(item))
-    } else {
-      const match = CONFIG_FILE_RE.exec(item)
-      if (!match) bad('cleanup names configs/<key>.json files only')
-      checkedPath(() => secretPath(match[1]))
-      file = item
-    }
-
-    if (files.has(file)) bad(`${file} is named twice`)
-    files.add(file)
-  }
-
-  const text =
-    verb === 'migrate'
-      ? `qfg: secret migrate: add secrets/ copies of ${files.size} old-format secret${files.size === 1 ? '' : 's'}`
-      : `qfg: secret migrate --cleanup: delete ${files.size} old-format configs/ file${files.size === 1 ? '' : 's'}`
-  const issued: BatchIssued = {files, text, verb: verb as 'cleanup' | 'migrate'}
-  const message = Object.freeze({text})
-  ISSUED_MESSAGES.set(message, issued)
-  return message
-}
-
-function checkedPath(fn: () => string): string {
-  try {
-    return fn()
-  } catch (error) {
-    if (!(error instanceof SecretDocumentError)) throw error
-    return bad('not a valid key')
-  }
-}
-
 export type KeysetCommitParts = {keyset: string; publicKey: string; verb: 'create-keyset'}
 
 /**
@@ -287,11 +226,7 @@ export function keysetCommitMessage(parts: KeysetCommitParts): SecretCommitMessa
 }
 
 /** Turn the caller's changes into server deltas, with kind and beforeJson taken from the snapshot. */
-function toDeltas(
-  files: unknown,
-  snapshot: PushWorkspaceFilesInput['snapshot'],
-  issued: IssuedMessage,
-): ServerFileDelta[] {
+function toDeltas(files: unknown, snapshot: PushWorkspaceFilesInput['snapshot']): ServerFileDelta[] {
   if (!Array.isArray(files) || files.length === 0) invalid('nothing to write')
   const seen = new Set<string>()
   return [...files].map((raw: WorkspaceFileChange) => {
@@ -304,14 +239,6 @@ function toDeltas(
     if (typeof filePath !== 'string') invalid('a file change has no path')
     if (seen.has(filePath)) invalid(`${filePath} is listed twice`)
     seen.add(filePath)
-    // `qfg secret migrate --cleanup` deletes old configs/ copies, and only that.
-    if (issued.verb === 'cleanup') {
-      if (!CONFIG_FILE_RE.test(filePath) || !change.delete) invalid('cleanup only deletes configs/<key>.json files')
-      const before = snapshot.readFile(filePath)
-      if (before === undefined) invalid(`cannot delete ${filePath}: the workspace does not have it`)
-      return {beforeJson: before, kind: 'delete', path: filePath}
-    }
-
     const match = SECRET_FILE_RE.exec(filePath)
     if (filePath !== QUONFIG_JSON) {
       if (!match) invalid(`${JSON.stringify(filePath)} is not secrets/<key>.json or quonfig.json`)
@@ -400,7 +327,6 @@ const describe = (why: string): never => invalid(`the commit message does not de
  * and key fingerprint in the message's scope; a modify must change the file.
  */
 function checkMessageMatches(message: IssuedMessage, deltas: ServerFileDelta[]): void {
-  if ('files' in message) return checkBatchMatches(message, deltas)
   if (message.verb === 'create-keyset') return checkKeysetMatches(message, deltas)
   const issued: SingleIssued = message
   const file = secretPath(issued.key)
@@ -427,21 +353,6 @@ function checkMessageMatches(message: IssuedMessage, deltas: ServerFileDelta[]):
   if (isDeepStrictEqual(rulesIn(before, scope) ?? null, rules ?? null)) describe(`its ${scope} rules would not change`)
   if (!isDeepStrictEqual(withoutScope(before, scope), withoutScope(after, scope))) {
     describe(`it changes ${file} outside its ${scope} rules`)
-  }
-}
-
-/** A migrate or cleanup write is exactly the files its message names, each with the message's kind. */
-function checkBatchMatches(issued: BatchIssued, deltas: ServerFileDelta[]): void {
-  const kind = issued.verb === 'migrate' ? 'add' : 'delete'
-  const written = new Set(deltas.map((d) => d.path))
-  const extra = [...written].filter((p) => !issued.files.has(p))
-  const missing = [...issued.files].filter((p) => !written.has(p))
-  if (extra.length > 0 || missing.length > 0) {
-    describe(`it names ${[...issued.files].join(', ')}; the write changes ${deltas.map((d) => d.path).join(', ')}`)
-  }
-
-  for (const d of deltas) {
-    if (d.kind !== kind) describe(`it says ${kind} ${d.path}, which the write changes as ${d.kind}`)
   }
 }
 
@@ -536,11 +447,7 @@ const unknownResult = (check: string) =>
 
 /** The command that shows whether a write of this kind landed. */
 const checkCommand = (issued: IssuedMessage): string =>
-  'key' in issued
-    ? `qfg info ${issued.key}`
-    : issued.verb === 'create-keyset'
-      ? 'qfg secret status'
-      : 'qfg secret migrate'
+  'key' in issued ? `qfg info ${issued.key}` : 'qfg secret status'
 
 /**
  * callConfigsPush throws for outcomes it does not map; turn each into a
@@ -607,7 +514,7 @@ export async function pushWorkspaceFiles(
 
   let deltas: ServerFileDelta[]
   try {
-    deltas = toDeltas(files, input.snapshot, issued)
+    deltas = toDeltas(files, input.snapshot)
     checkMessageMatches(issued, deltas)
     preflight(input, deltas)
   } catch (error) {

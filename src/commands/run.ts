@@ -4,9 +4,9 @@ import {spawn} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 
 import {APICommand} from '../index.js'
+import {OLD_FORMAT_DETAIL} from '../secrets/old-format.js'
 import {isQf1Row, readQf1} from '../secrets/read-secret.js'
 import {isQf1String} from '../secrets/qf1.js'
-import {decrypt} from '../util/encryption.js'
 import {getDeliveryUrl} from '../util/domain-urls.js'
 import getClient from '../util/get-client.js'
 import {parseEnvFileContents, parseInlineEnvSpec, type RunEnvSpec} from '../util/parse-run-env-spec.js'
@@ -301,7 +301,7 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
 
   /**
    * Resolve a single RawConfigWithDependencies into a stringified env value.
-   * Mirrors the providedBy / decryptWith handling in commands/get.ts so the
+   * Mirrors the providedBy / qf1 / old-format handling in commands/get.ts so the
    * two paths agree on what "the value of this key on the CLI host" means.
    */
   private resolveOne(key: string, config: RawConfigWithDependencies): string | undefined {
@@ -318,34 +318,18 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
       value = envValue
     }
 
-    const decryptWith = config.dependencies?.find((d) => d.dependencyType === 'decryptWith')
+    // qfg-8seuf.21: old-format (decryptWith) values are no longer read.
+    if (config.dependencies?.some((d) => d.dependencyType === 'decryptWith')) {
+      throw new Error(OLD_FORMAT_DETAIL)
+    }
+
     // qf1 (plan 3.5): decrypted here with this machine's QUONFIG_KEYSET* key.
     // A failure fails the run before spawn; ciphertext is never exported.
-    if (!providedBy && !decryptWith && isQf1Row(config)) {
+    if (!providedBy && isQf1Row(config)) {
       const read = readQf1(key, value, process.env)
       // The caller prefixes the key itself (`<key>: <reason>`).
       if (!read.ok) throw new Error(read.detail)
       return read.plaintext
-    }
-
-    if (decryptWith?.config) {
-      const encKeyConfig = decryptWith.config
-      const keyProvided = encKeyConfig.dependencies?.find((d) => d.dependencyType === 'providedBy')
-      if (keyProvided) {
-        const envVarName = keyProvided.source
-        const encryptionKey = process.env[envVarName]
-        if (encryptionKey === undefined) {
-          throw new Error(
-            `decryptWith key '${encKeyConfig.key}' is provided by env var '${envVarName}' which is not set`,
-          )
-        }
-
-        if (typeof value !== 'string') {
-          throw new TypeError(`marked decryptWith but value is not a string`)
-        }
-
-        value = decrypt(value, encryptionKey)
-      }
     }
 
     if (value === null || value === undefined) return undefined
@@ -402,8 +386,8 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
     workspaceFlag: string | undefined,
   ): Promise<Record<string, string>> {
     // Mode B — same path as `qfg get`: POST /api/v1/evaluations/evaluate
-    // with workspaceId + environmentName, then resolve providedBy /
-    // decryptWith chains locally on the CLI host (qfg-c7d).
+    // with workspaceId + environmentName, then resolve providedBy chains and
+    // qf1 values locally on the CLI host (qfg-c7d).
     this.rawApiClient = await getClient(this, undefined, workspaceFlag)
 
     const metadataRequest = await this.apiClient.post('/api/v1/metadata/list', {workspaceId: this.workspaceId})

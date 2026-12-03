@@ -220,10 +220,6 @@ describe('set-default on a secret writes qf1 to secrets/ (qfg-mol-hle PR 3)', fu
       ['--propose', `--value=${PLAINTEXT}`],
       'Change requests cannot carry secrets yet; write it directly with qfg set-default --secret (without --propose / --cr).',
     ],
-    [
-      ['--secret-key-name=quonfig.secrets.encryption.key', `--value=${PLAINTEXT}`],
-      'qf1 secrets are encrypted to a keyset from quonfig.json; --secret-key-name no longer applies. Use --keyset.',
-    ],
   ] as const) {
     test
       .stdout()
@@ -314,14 +310,14 @@ describe('set-default on a secret writes qf1 to secrets/ (qfg-mol-hle PR 3)', fu
     .stdout()
     .stderr()
     .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`, '--confirm'])
-    .it('a key in both configs/ and secrets/ updates secrets/ and warns about the configs/ copy (Q9)', (ctx) => {
-      expect(pushes()[0].files.map((f: {path: string}) => f.path)).to.deep.equal(['secrets/db.password.json'])
-      expect(ctx.stderr).to.include(
-        'Note: configs/db.password.json (old format) was not changed. Over the wire, api-delivery serves only the secrets/ copy; ' +
-          'only SDKs older than the minimum version that read a local config directory (datadir) still read this one, ' +
-          'until qfg secret migrate --cleanup removes it.',
-      )
+    .catch((error) => {
+      // qfg-8seuf.21: verify no longer allows the configs/ + secrets/ pair, so
+      // the write is refused before anything is sent.
+      expect(error.message).to.include('the push hook would reject this write')
+      expect(error.message).to.include('Duplicate key "db.password"')
+      expect(pushes()).to.deep.equal([])
     })
+    .it('a key in both configs/ and secrets/ is refused: the pair is a duplicate key (qfg-8seuf.21)')
 
   test
     .do(() => {

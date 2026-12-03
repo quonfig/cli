@@ -136,7 +136,7 @@ function configDoc(key: string, overrides: Record<string, unknown> = {}): Record
   }
 }
 
-/** An old-style encrypted config (the copy the temporary exception allows). */
+/** An old-format encrypted config (decryptWith), which verify now rejects. */
 function legacyEncryptedConfig(key: string): Record<string, unknown> {
   return configDoc(key, {
     default: {
@@ -649,19 +649,24 @@ describe('verify: secrets family (qfg-8seuf.4)', () => {
     })
   })
 
-  describe('duplicate keys across families, temporary exception (spec 11.6)', () => {
-    const dupRe = /Duplicate key "stripe\.key"|differ only by case/
+  // qfg-8seuf.21: the temporary configs/ + secrets/ exception (spec 11.6) is
+  // gone with the old format. A configs/ copy beside secrets/K is a plain
+  // duplicate, and its decryptWith is rejected on its own.
+  describe('duplicate keys across configs/ and secrets/ (no exception)', () => {
+    const dupRe = /Duplicate key "stripe\.key"/
 
-    it('allows configs/K (with decryptWith) beside secrets/K', () => {
-      const map = workspace({
-        'configs/stripe.key.json': legacyEncryptedConfig('stripe.key'),
-        'secrets/stripe.key.json': secretDoc('stripe.key'),
-      })
-      expect(errors(map)).to.deep.equal([])
-      expect(validateFileMap(map).filesChecked, 'both copies must be validated').to.equal(2)
+    it('rejects configs/K (with decryptWith) beside secrets/K: a duplicate, and decryptWith', () => {
+      const list = errors(
+        workspace({
+          'configs/stripe.key.json': legacyEncryptedConfig('stripe.key'),
+          'secrets/stripe.key.json': secretDoc('stripe.key'),
+        }),
+      )
+      expectOneMatching(list, dupRe)
+      expectOneMatching(list, /configs\/stripe\.key\.json: default rule 0: decryptWith is no longer supported/)
     })
 
-    it('still rejects configs/K without a decryptWith value beside secrets/K', () => {
+    it('rejects configs/K without decryptWith beside secrets/K', () => {
       const map = workspace({
         'configs/stripe.key.json': configDoc('stripe.key'),
         'secrets/stripe.key.json': secretDoc('stripe.key'),
@@ -669,66 +674,12 @@ describe('verify: secrets family (qfg-8seuf.4)', () => {
       expectOneMatching(errors(map), dupRe)
     })
 
-    it('still rejects confidential without decryptWith (empty decryptWith) in the configs copy', () => {
-      const doc = configDoc('stripe.key', {
-        default: {
-          rules: [{criteria: always, value: {type: 'string', value: 'x', confidential: true, decryptWith: ''}}],
-        },
-      })
-      expectOneMatching(
-        errors(workspace({'configs/stripe.key.json': doc, 'secrets/stripe.key.json': secretDoc('stripe.key')})),
-        dupRe,
-      )
-    })
-
-    it('still rejects secrets/K beside feature-flags/K', () => {
-      const flag = {...legacyEncryptedConfig('stripe.key'), type: 'feature_flag'}
-      const map = workspace({
-        'feature-flags/stripe.key.json': flag,
-        'secrets/stripe.key.json': secretDoc('stripe.key'),
-      })
-      expectOneMatching(errors(map), dupRe)
-    })
-
     it('still rejects case-differing keys across configs/ and secrets/', () => {
       const map = workspace({
-        'configs/Stripe.Key.json': legacyEncryptedConfig('Stripe.Key'),
+        'configs/Stripe.Key.json': configDoc('Stripe.Key'),
         'secrets/stripe.key.json': secretDoc('stripe.key'),
       })
       expectOneMatching(errors(map), /differ only by case/)
-    })
-
-    it('still rejects a configs/ copy whose decryptWith value is not confidential: true', () => {
-      const doc = configDoc('stripe.key', {
-        default: {rules: [{criteria: always, value: {type: 'string', value: 'abc--def', decryptWith: 'k'}}]},
-      })
-      expectOneMatching(
-        errors(workspace({'configs/stripe.key.json': doc, 'secrets/stripe.key.json': secretDoc('stripe.key')})),
-        dupRe,
-      )
-    })
-
-    it('counts RULE values only: a decryptWith inside weighted_values does not qualify the configs/ copy', () => {
-      const encrypted = {type: 'string', value: 'abc--def', confidential: true, decryptWith: 'k'}
-      const weighted = {type: 'weighted_values', value: {weightedValues: [{value: encrypted, weight: 100_000}]}}
-      const doc = configDoc('stripe.key', {
-        default: {rules: [{criteria: always, value: weighted}]},
-        variants: [{value: encrypted}],
-      })
-      expectOneMatching(
-        errors(workspace({'configs/stripe.key.json': doc, 'secrets/stripe.key.json': secretDoc('stripe.key')})),
-        dupRe,
-      )
-    })
-
-    it('still rejects a three-way collision (configs + secrets + feature-flags)', () => {
-      const flag = {...configDoc('stripe.key'), type: 'feature_flag'}
-      const map = workspace({
-        'configs/stripe.key.json': legacyEncryptedConfig('stripe.key'),
-        'feature-flags/stripe.key.json': flag,
-        'secrets/stripe.key.json': secretDoc('stripe.key'),
-      })
-      expectOneMatching(errors(map), dupRe)
     })
   })
 

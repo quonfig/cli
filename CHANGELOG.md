@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **BREAKING (secrets): the old secret format is gone.** Removed with qfg-8seuf.21, after every Quonfig service reads qf1 secrets from `secrets/`:
+  - `qfg generate-new-hex-key` is removed. qf1 keysets are created with `qfg secret create-keyset`.
+  - `--secret-key-name` is removed from `qfg create` and `qfg set-default` (it was deprecated in 0.14.0). Passing it is now an unknown-flag error.
+  - `qfg secret migrate` is removed. To convert old-format values to qf1 secrets, use qfg 0.14.
+  - `qfg get` and `qfg run` no longer decrypt old-format values (`decryptWith`) with a hex key from an env var. They refuse such a value with an error that points at qfg 0.14's `qfg secret migrate`, and never print its ciphertext.
+  - `qfg verify` and the push hook reject `decryptWith` anywhere in a config, and the temporary exception that let `configs/<key>.json` and `secrets/<key>.json` share a key is removed. A workspace that still holds old-format values fails verification until they are converted and the `configs/` copies are deleted.
+  - `qfg serve` no longer passes `decryptWith` through in evaluation results.
+
 ## 0.14.0 - 2026-11-30
 
 - **BREAKING (secrets): `--secret` writes the new qf1 format.** `qfg create --secret` and `qfg set-default` on a secret encrypt the value locally to a keyset's public key from `quonfig.json` and commit `secrets/<key>.json` in one push. No private key is needed to write. Old-format values (`decryptWith` + `quonfig.secrets.encryption.key`) are no longer written. `set-default` on a key that still holds old-format values is refused until it is migrated with `qfg secret migrate`. Change requests cannot carry secrets yet, so `--propose` and `--cr` are refused for a secret, including `qfg delete <secret> --propose`. `create --secret --json` now returns `{key, path, scope, commitSha, keysetSource, value}`, where `value` is the redacted summary with `keyset` and `keyFingerprint`. (qfg-mol-hle)

@@ -543,10 +543,10 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
           (ctx) => {
             expect(ctx.stdout).to.contain('Old-format values (decryptWith) still in configs/: 2 in 2 configs.')
             if (copied) {
-              expect(ctx.stdout).to.contain('qfg secret migrate --cleanup deletes the configs/ copies')
+              expect(ctx.stdout).to.contain('`qfg secret migrate --cleanup` (qfg 0.14) deletes the configs/ copies')
               expect(ctx.stdout).to.not.contain('copies them to secrets/')
             } else {
-              expect(ctx.stdout).to.contain('qfg secret migrate copies them to secrets/.')
+              expect(ctx.stdout).to.contain('`qfg secret migrate` (qfg 0.14) copies them to secrets/.')
               expect(ctx.stdout).to.not.contain('--cleanup')
             }
 

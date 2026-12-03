@@ -20,7 +20,6 @@
  *   - PUBLIC_KEY_PREFIX              spec decision 23 (key entry text form)
  *   - SECRETS_STORAGE_RULES          spec decision 24 (storage restrictions; see
  *                                    its comment for which parts are NOT one-line flips)
- *   - isTemporarySecretsDuplicate    spec 11.6 / decision 29 (removed by qfg-8seuf.20)
  */
 
 /* eslint-disable no-bitwise -- X25519, little-endian byte codecs and bit tests are bitwise by definition */
@@ -577,38 +576,4 @@ export function checkNoQf1OutsideSecrets(raw: unknown, file: string, issues: Val
   for (const [i, variant] of (doc.variants ?? []).entries()) {
     if (isQf1Prefixed(variant?.value)) report(`variants[${i}]`)
   }
-}
-
-// ── Duplicate keys: the TEMPORARY configs/ + secrets/ exception ──────────
-
-/**
- * True when a `configs/` document carries an old-format encrypted value: a
- * rule value (default or environment) with `confidential: true` and a
- * non-empty `decryptWith`. Spec 11.6 (c).
- */
-export function hasLegacyEncryptedRuleValue(raw: unknown): boolean {
-  return ruleValues((raw ?? {}) as RawDoc).some(({value}) => {
-    const v = value as {confidential?: unknown; decryptWith?: unknown} | undefined
-    return v?.confidential === true && typeof v.decryptWith === 'string' && v.decryptWith.length > 0
-  })
-}
-
-export type PooledKeyEntry = {dir: string; file: string; key: string; legacyEncrypted?: boolean; type?: string}
-
-/**
- * TEMPORARY EXCEPTION to case-insensitive key pooling (spec 11.6, decision
- * 29). REMOVED BY BEAD qfg-8seuf.20, which deletes the old copies and, in the
- * same change, starts rejecting `decryptWith` everywhere (spec 11.7).
- *
- * A duplicate-key group is allowed only when it is exactly one `configs/`
- * document and one `secrets/` document whose keys are byte-identical (a
- * case-variant pair is still rejected), the `configs/` copy has type
- * "config", and it holds at least one old-format encrypted rule value.
- */
-export function isTemporarySecretsDuplicate(group: readonly PooledKeyEntry[]): boolean {
-  if (group.length !== 2) return false
-  const config = group.find((e) => e.dir === 'configs')
-  const secret = group.find((e) => e.dir === 'secrets')
-  if (!config || !secret) return false
-  return config.key === secret.key && config.type === 'config' && config.legacyEncrypted === true
 }
