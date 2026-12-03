@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.1 - 2026-12-03
 
 - **fix(verify): a log level may roll out without stored variants.** `qfg verify` and the push hook now accept a `weighted_values` rule on a log level whose `variants` is empty, the same way they accept one on a bool: the six levels (TRACE, DEBUG, INFO, WARN, ERROR, FATAL) are its implicit variants in the app. Each rollout entry must still be a legal log level. A rollout on any other value type still needs stored variants. (qfg-o0t7j)
 
