@@ -53,3 +53,42 @@ describe('storedConfigJsonSchema duration value description (qfg-2agi.25)', () =
     }
   })
 })
+
+// qfg-o0t7j: hashByPropertyName is optional with NO default, matching the
+// qfg-verify zod schema. Absent (or "") means a fresh random draw on every
+// evaluation, so the schema must not tell editors to fill in user.key.
+describe('storedConfigJsonSchema weighted_values hashByPropertyName (qfg-o0t7j)', () => {
+  const findHashBy = (node: unknown): Array<Record<string, unknown>> => {
+    if (!node || typeof node !== 'object') return []
+    const found: Array<Record<string, unknown>> = []
+    const obj = node as Record<string, unknown>
+    const props = obj.properties as Record<string, unknown> | undefined
+    if (props && typeof props.hashByPropertyName === 'object') {
+      found.push(props.hashByPropertyName as Record<string, unknown>)
+    }
+
+    for (const child of Object.values(obj)) found.push(...findHashBy(child))
+    return found
+  }
+
+  const hashBy = findHashBy(storedConfigJsonSchema())
+
+  it('declares hashByPropertyName on weighted_values', () => {
+    expect(hashBy.length).to.be.greaterThan(0)
+  })
+
+  it('has no default and is not required', () => {
+    for (const h of hashBy) {
+      expect(h).to.not.have.property('default')
+      expect(h.type).to.equal('string')
+    }
+
+    expect(JSON.stringify(storedConfigJsonSchema())).to.not.match(/"required":\[[^\]]*"hashByPropertyName"/)
+  })
+
+  it('documents that absent means random', () => {
+    for (const h of hashBy) {
+      expect(String(h.description)).to.match(/random/i)
+    }
+  })
+})

@@ -6,7 +6,13 @@ import {fileURLToPath} from 'node:url'
 
 import type {ValidationIssue} from '../../src/verify/validate.js'
 
-import {validateFileMap, validateKey, validateWorkspace} from '../../src/verify/validate.js'
+import {
+  StoredConfigSchema,
+  formatResult,
+  validateFileMap,
+  validateKey,
+  validateWorkspace,
+} from '../../src/verify/validate.js'
 
 function createWorkspace(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quonfig-verify-'))
@@ -1197,6 +1203,170 @@ describe('validate', () => {
       expect(result.valid).to.be.false
       const propIssues = result.issues.filter((i) => i.message.includes('requires propertyName'))
       expect(propIssues, JSON.stringify(result.issues)).to.have.length(1)
+    })
+  })
+
+  // qfg-o0t7j: a log level has six implicit variants (TRACE..FATAL) in the UI,
+  // so a percent rollout of a log level needs no stored variants[], exactly as
+  // a bool's rollout needs none. And hashByPropertyName is optional with no
+  // default: absent means a fresh random draw on every evaluation.
+  describe('log_level rollouts and optional hashByPropertyName (qfg-o0t7j)', () => {
+    const logLevelDoc = (weightedValue: Record<string, unknown>) => ({
+      key: 'log-level.api-delivery',
+      type: 'log_level',
+      valueType: 'log_level',
+      default: {
+        rules: [{criteria: [{operator: 'ALWAYS_TRUE'}], value: {type: 'log_level', value: 'WARN'}}],
+      },
+      environments: [
+        {
+          id: 'production',
+          rules: [
+            {
+              criteria: [
+                {
+                  operator: 'PROP_STARTS_WITH_ONE_OF',
+                  propertyName: 'quonfig-sdk-logging.key',
+                  valueToMatch: {type: 'string_list', value: ['api.delivery']},
+                },
+              ],
+              value: {type: 'weighted_values', value: weightedValue},
+            },
+            {criteria: [{operator: 'ALWAYS_TRUE'}], value: {type: 'log_level', value: 'WARN'}},
+          ],
+        },
+      ],
+      variants: [],
+    })
+
+    const halfInfoHalfWarn = {
+      weightedValues: [
+        {value: {type: 'log_level', value: 'INFO'}, weight: 50_000},
+        {value: {type: 'log_level', value: 'WARN'}, weight: 50_000},
+      ],
+    }
+
+    it('accepts a variant-less log_level rollout (random: no hashByPropertyName)', () => {
+      const result = validateFileMap(
+        new Map([['log-levels/log-level.api-delivery.json', JSON.stringify(logLevelDoc(halfInfoHalfWarn))]]),
+      )
+
+      expect(result.issues, JSON.stringify(result.issues)).to.be.empty
+      expect(result.valid).to.be.true
+    })
+
+    it('accepts a variant-less log_level rollout that is sticky on a property', () => {
+      const doc = logLevelDoc({...halfInfoHalfWarn, hashByPropertyName: 'user.key'})
+      const result = validateFileMap(new Map([['log-levels/log-level.api-delivery.json', JSON.stringify(doc)]]))
+
+      expect(result.issues, JSON.stringify(result.issues)).to.be.empty
+      expect(result.valid).to.be.true
+    })
+
+    it('accepts a variant-less log_level rollout through validateWorkspace too', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quonfig-verify-'))
+      try {
+        fs.mkdirSync(path.join(dir, 'log-levels'), {recursive: true})
+        fs.writeFileSync(path.join(dir, 'quonfig.json'), JSON.stringify({environments: ['production']}))
+        fs.writeFileSync(
+          path.join(dir, 'log-levels', 'log-level.api-delivery.json'),
+          JSON.stringify(logLevelDoc(halfInfoHalfWarn), null, 2),
+        )
+
+        const result = validateWorkspace(dir)
+
+        expect(result.issues, JSON.stringify(result.issues)).to.be.empty
+        expect(result.valid).to.be.true
+      } finally {
+        fs.rmSync(dir, {recursive: true, force: true})
+      }
+    })
+
+    it('still rejects a bogus level inside a log_level rollout', () => {
+      const doc = logLevelDoc({
+        weightedValues: [
+          {value: {type: 'log_level', value: 'INFO'}, weight: 50_000},
+          {value: {type: 'log_level', value: 'LOUD'}, weight: 50_000},
+        ],
+      })
+      const result = validateFileMap(new Map([['log-levels/log-level.api-delivery.json', JSON.stringify(doc)]]))
+
+      expect(result.valid).to.be.false
+      // The value schema only admits the six levels, so the rule value fails
+      // to parse (a union error on the rule's value, not a variants error).
+      const errors = result.issues.filter((i) => i.severity === 'error')
+      expect(errors, JSON.stringify(result.issues)).to.have.length(1)
+      expect(errors[0].message).to.include('environments.0.rules.0.value')
+    })
+
+    it('still rejects a non-log_level value inside a log_level rollout', () => {
+      const doc = logLevelDoc({
+        weightedValues: [
+          {value: {type: 'log_level', value: 'INFO'}, weight: 50_000},
+          {value: {type: 'string', value: 'WARN'}, weight: 50_000},
+        ],
+      })
+      const result = validateFileMap(new Map([['log-levels/log-level.api-delivery.json', JSON.stringify(doc)]]))
+
+      expect(result.valid).to.be.false
+      const typeIssues = result.issues.filter((i) => i.message.includes('does not match config valueType'))
+      expect(typeIssues, JSON.stringify(result.issues)).to.have.length(1)
+      expect(typeIssues[0].message).to.include('weightedValues[1]')
+    })
+
+    it('still rejects a variant-less string rollout without hashByPropertyName', () => {
+      const doc = {
+        key: 'color',
+        type: 'config',
+        valueType: 'string',
+        default: {
+          rules: [
+            {
+              criteria: [{operator: 'ALWAYS_TRUE'}],
+              value: {
+                type: 'weighted_values',
+                value: {
+                  weightedValues: [
+                    {value: {type: 'string', value: 'red'}, weight: 50_000},
+                    {value: {type: 'string', value: 'blue'}, weight: 50_000},
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        environments: [],
+        variants: [],
+      }
+      const result = validateFileMap(new Map([['configs/color.json', JSON.stringify(doc)]]))
+
+      expect(result.valid).to.be.false
+      const missing = result.issues.filter((i) =>
+        i.message.includes('weighted_values rollout requires at least one variant'),
+      )
+      expect(missing).to.have.length(1)
+    })
+
+    it('parses a rollout without hashByPropertyName and does not invent user.key', () => {
+      const doc = logLevelDoc(halfInfoHalfWarn)
+      const parsed = StoredConfigSchema.parse(doc)
+
+      const rollout = parsed.environments[0].rules[0].value
+      expect(rollout.type).to.equal('weighted_values')
+      expect(rollout.value).to.not.have.property('hashByPropertyName')
+      expect(JSON.stringify(parsed)).to.not.include('user.key')
+
+      const result = validateFileMap(new Map([['log-levels/log-level.api-delivery.json', JSON.stringify(doc)]]))
+      expect(JSON.stringify(result)).to.not.include('user.key')
+      expect(formatResult(result)).to.not.include('user.key')
+    })
+
+    it('keeps an existing hashByPropertyName exactly as stored', () => {
+      for (const hashByPropertyName of ['user.key', 'organization.key', '']) {
+        const parsed = StoredConfigSchema.parse(logLevelDoc({...halfInfoHalfWarn, hashByPropertyName}))
+        const rollout = parsed.environments[0].rules[0].value as {value: {hashByPropertyName?: string}}
+        expect(rollout.value.hashByPropertyName).to.equal(hashByPropertyName)
+      }
     })
   })
 

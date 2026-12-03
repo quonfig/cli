@@ -169,7 +169,11 @@ const weightedValuesValue = {
             additionalProperties: false,
           },
         },
-        hashByPropertyName: {type: 'string' as const, default: 'user.key'},
+        hashByPropertyName: {
+          type: 'string' as const,
+          description:
+            'Context property whose value assigns each evaluation to a bucket, e.g. "user.key" (sticky per user). Absent or "" means a fresh random draw on every evaluation. No default: a document without it stays random.',
+        },
         splitEvenly: {type: 'boolean' as const},
       },
       required: ['weightedValues'],

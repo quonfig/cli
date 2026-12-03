@@ -150,7 +150,8 @@ Weights are integers out of 100,000 (not percentages):
   5%=5000  10%=10000  20%=20000  50%=50000  100%=100000
   All weights in one rule MUST sum to exactly 100,000.
 
-hashByPropertyName controls the bucket assignment property (default: "user.key").
+hashByPropertyName controls the bucket assignment property, e.g. "user.key" (sticky
+per user). Leave it out (or set "") for a fresh random draw on every evaluation.
 
 ────────────────────────────────────────────────────────────
 LIFECYCLE FIELDS

@@ -243,6 +243,22 @@ describe('set-rollout', () => {
         expect(fallbackHashBy('Development')).to.equal('')
       })
 
+    // qfg-o0t7j: an absent hashByPropertyName means random too. A re-ramp
+    // must keep it absent rather than invent user.key (which would make the
+    // rollout sticky behind the user's back).
+    test
+      .stdout()
+      .command(['set-rollout', 'rollout.flag', '--environment=Production', '--true-percent=50', '--confirm', '--json'])
+      .it('keeps an absent (random) property absent on re-ramp when --hash-by is omitted', (ctx) => {
+        const env = (flagsUpdateCapture.body.json.flag.environments as Array<{id: string; rules: any[]}>).find(
+          (e) => e.id === 'Production',
+        )
+        expect(env, 'Production env missing from update payload').to.exist
+        expect(env!.rules.at(-1)!.value.value).to.not.have.property('hashByPropertyName')
+        expect(JSON.stringify(flagsUpdateCapture.body)).to.not.include('user.key')
+        expect(JSON.parse(ctx.stdout)).to.not.have.property('hashByPropertyName')
+      })
+
     test
       .stdout()
       .command(['set-rollout', 'targeted.flag', '--environment=Development', '--true-percent=25', '--confirm'])
