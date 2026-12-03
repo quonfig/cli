@@ -181,7 +181,10 @@ const WeightedValuesSchema = z.object({
   type: z.literal('weighted_values'),
   value: z.object({
     weightedValues: z.array(WeightedValueSchema),
-    hashByPropertyName: z.string().default('user.key'),
+    // Optional, NO default (qfg-o0t7j). Absent or "" means a fresh random
+    // draw on every evaluation in every SDK; inventing "user.key" here would
+    // turn a random rollout sticky for anything that re-serializes the parse.
+    hashByPropertyName: z.string().optional(),
     splitEvenly: z.boolean().optional(),
   }),
 })
@@ -223,7 +226,7 @@ const VariantSchema = z.object({
 
 const AccessSchema = z.enum(['support', 'standard', 'protected-env', 'protected-all-envs'])
 
-const StoredConfigSchema = z
+export const StoredConfigSchema = z
   .object({
     id: z.string().optional(),
     projectId: z.string().optional(),
@@ -1530,9 +1533,17 @@ function validateRules(
         issues.push({file, message: `${ruleCtx}: weighted values list is empty`, severity: 'error'})
       }
       // Percentage rollouts must reference named variants — the UI cannot edit
-      // a rollout when variants is empty. Bool configs are exempt because the
-      // UI supplies implicit true/false variants.
-      if (wv.weightedValues.length > 0 && variants.length === 0 && expectedValueType !== 'bool') {
+      // a rollout when variants is empty. Bool and log_level are exempt: the
+      // UI supplies their variants implicitly (true/false for a bool, the six
+      // levels TRACE..FATAL for a log level). Each entry is still checked
+      // against the value type below, and the value schema only admits legal
+      // levels, so the exemption cannot let a bogus level through.
+      const IMPLICIT_VARIANT_VALUE_TYPES = new Set(['bool', 'log_level'])
+      if (
+        wv.weightedValues.length > 0 &&
+        variants.length === 0 &&
+        !IMPLICIT_VARIANT_VALUE_TYPES.has(expectedValueType)
+      ) {
         issues.push({
           file,
           message: `${ruleCtx}: weighted_values rollout requires at least one variant, but variants is empty`,

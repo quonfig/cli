@@ -51,7 +51,8 @@ For multi-value flags or custom splits, use --weights with a comma-separated lis
 
 Hashing: users are bucketed by the value of hashByPropertyName. A new rollout
 defaults to "user.key". Re-running set-rollout to change the percentages keeps
-the existing rollout's property, so you only pass --hash-by to change it:
+the existing rollout's property (or its absence, which means random), so you
+only pass --hash-by to change it:
   qfg set-rollout my.flag --environment production --true-percent 10 --hash-by user.id
 Pass --hash-by "" for a non-sticky split (a fresh random draw on every evaluation).
 
@@ -279,11 +280,14 @@ until someone with rights merges it):
     // qfg-cs4vu: a re-ramp keeps the bucketing property of the rollout it
     // replaces (custom or blank), so changing the percentage never reshuffles
     // users. Same rule as the public API write path (carriedHashByPropertyName).
-    const hashByPropertyName = flags['hash-by'] ?? carriedHashByPropertyName(scope.rules) ?? 'user.key'
+    // qfg-o0t7j: a replaced rollout with NO hashByPropertyName (random) stays
+    // without one. Only a brand-new rollout defaults to user.key.
+    const carried = carriedHashByPropertyName(scope.rules)
+    const hashByPropertyName = flags['hash-by'] ?? (carried ? carried.hashByPropertyName : 'user.key')
     const rolloutValue = {
       type: 'weighted_values',
       value: {
-        hashByPropertyName,
+        ...(hashByPropertyName === undefined ? {} : {hashByPropertyName}),
         weightedValues,
       },
     }
@@ -385,7 +389,7 @@ until someone with rights merges it):
 
       return {
         environment: {id: environment.id, name: environment.name},
-        hashByPropertyName,
+        ...(hashByPropertyName === undefined ? {} : {hashByPropertyName}),
         key,
         rollout: rolloutDescription,
         success: true,
@@ -459,13 +463,18 @@ until someone with rights merges it):
  * The hashByPropertyName of the scope's current rollout, if its fallback is
  * one. Reads the FIRST catch-all — the exact rule `upsertFallbackRule`
  * overwrites — matching app-quonfig's public-api `carriedHashByPropertyName`.
+ *
+ * Returns undefined when the fallback is not a rollout (nothing to carry).
+ * Otherwise returns the rollout's property, which is itself undefined when
+ * the stored rollout has no hashByPropertyName (qfg-o0t7j: absent means a
+ * random draw per evaluation, and must stay absent on a re-ramp).
  */
-export function carriedHashByPropertyName(rules: unknown[]): string | undefined {
+export function carriedHashByPropertyName(rules: unknown[]): {hashByPropertyName: string | undefined} | undefined {
   const fallback = rules.find((rule) => isCatchAllRule(rule)) as
     {value?: {type?: unknown; value?: {hashByPropertyName?: unknown}}} | undefined
   if (fallback?.value?.type !== 'weighted_values') return undefined
   const hashBy = fallback.value.value?.hashByPropertyName
-  return typeof hashBy === 'string' ? hashBy : undefined
+  return {hashByPropertyName: typeof hashBy === 'string' ? hashBy : undefined}
 }
 
 /**

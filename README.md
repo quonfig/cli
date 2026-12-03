@@ -2718,7 +2718,8 @@ DESCRIPTION
 
   Hashing: users are bucketed by the value of hashByPropertyName. A new rollout
   defaults to "user.key". Re-running set-rollout to change the percentages keeps
-  the existing rollout's property, so you only pass --hash-by to change it:
+  the existing rollout's property (or its absence, which means random), so you
+  only pass --hash-by to change it:
   qfg set-rollout my.flag --environment production --true-percent 10 --hash-by user.id
   Pass --hash-by "" for a non-sticky split (a fresh random draw on every evaluation).
 

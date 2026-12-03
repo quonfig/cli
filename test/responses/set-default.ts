@@ -231,12 +231,14 @@ const targetingOnlyFlagResponse = {
 // qfg-cs4vu: a flag already mid-rollout. Development buckets on a custom
 // sticky property; Staging uses a blank one (a fresh random draw per eval).
 // A re-ramp without --hash-by must carry each forward, not reset to user.key.
-const rolloutFallback = (hashByPropertyName: string) => ({
+// qfg-o0t7j: Production's rollout has NO hashByPropertyName at all (random),
+// and a re-ramp must keep it absent.
+const rolloutFallback = (hashByPropertyName?: string) => ({
   criteria: [{operator: 'ALWAYS_TRUE'}],
   value: {
     type: 'weighted_values',
     value: {
-      hashByPropertyName,
+      ...(hashByPropertyName === undefined ? {} : {hashByPropertyName}),
       weightedValues: [
         {value: {type: 'bool', value: true}, weight: 10_000},
         {value: {type: 'bool', value: false}, weight: 90_000},
@@ -253,6 +255,7 @@ const rolloutFlagResponse = {
   environments: [
     {id: 'Development', rules: [rolloutFallback('organization.key')]},
     {id: 'Staging', rules: [rolloutFallback('')]},
+    {id: 'Production', rules: [rolloutFallback()]},
   ],
   default: {rules: [{criteria: [{operator: 'ALWAYS_TRUE'}], value: {type: 'bool', value: false}}]},
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **fix(verify): a log level may roll out without stored variants.** `qfg verify` and the push hook now accept a `weighted_values` rule on a log level whose `variants` is empty, the same way they accept one on a bool: the six levels (TRACE, DEBUG, INFO, WARN, ERROR, FATAL) are its implicit variants in the app. Each rollout entry must still be a legal log level. A rollout on any other value type still needs stored variants. (qfg-o0t7j)
+
+- **fix(verify, set-rollout): `hashByPropertyName` is optional with no default.** Absent (or `""`) means a fresh random draw on every evaluation, as every SDK already treats it. The verify schema no longer fills in `user.key`, the published stored-config JSON schema no longer advertises a `user.key` default, and `qfg set-rollout` re-ramping a rollout that has no `hashByPropertyName` keeps it absent instead of making it sticky on `user.key`. A brand-new rollout still defaults to `user.key`. (qfg-o0t7j)
+
 ## 0.15.0 - 2026-12-03
 
 - **BREAKING (secrets): the old secret format is gone.** Removed with qfg-8seuf.21, after every Quonfig service reads qf1 secrets from `secrets/`:
