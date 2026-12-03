@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 - 2026-12-03
 
 - **BREAKING (secrets): the old secret format is gone.** Removed with qfg-8seuf.21, after every Quonfig service reads qf1 secrets from `secrets/`:
   - `qfg generate-new-hex-key` is removed. qf1 keysets are created with `qfg secret create-keyset`.
