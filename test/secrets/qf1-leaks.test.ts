@@ -28,6 +28,7 @@ import {
   encrypt,
   formatPrivateKeyEntry,
   formatPublicKeyEntry,
+  setKeysetWarningSink,
   parseKeysetEnv,
   parsePrivateKeyEntry,
   parsePublicKeyEntry,
@@ -258,9 +259,14 @@ function captureOutput(fn: () => void): string[] {
   }) as typeof fs.writeSync
   // ESM `import {writeSync} from 'node:fs'` bindings see the patch only after a sync.
   syncBuiltinESMExports()
+  // A command run earlier in this mocha process leaves its stderr sink for
+  // keyset warnings installed (src/index.ts). Put back the library's own
+  // default (drop the message) so this checks what the library writes itself.
+  const restoreSink = setKeysetWarningSink(() => {})
   try {
     fn()
   } finally {
+    restoreSink()
     for (const [i, m] of methods.entries()) console[m] = savedConsole[i]
     process.stdout.write = savedOut
     process.stderr.write = savedErr
