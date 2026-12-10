@@ -508,7 +508,7 @@ describe('qfg serve', () => {
     })
 
     // F1+F2 regression — qfg serve mirrors api-delivery's pass-through behavior
-    // for `provided` / `confidential` / `decryptWith` metadata. The single
+    // for `provided` / `confidential` metadata. The single
     // gate is `sendToClientSdk` from F3: when false the config is dropped
     // entirely (envelope contains no key, no id, no lookup name, no resolved
     // value); when true the config flows through with its ENV_VAR pointer

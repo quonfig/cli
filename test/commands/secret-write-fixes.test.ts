@@ -10,7 +10,6 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import {decrypt} from '../../src/secrets/qf1.js'
-import {oldFormatRefusal} from '../../src/secrets/secret-write-flow.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import {
@@ -21,7 +20,6 @@ import {
   fakeTty,
   flat,
   keys,
-  oldFormatConfig,
   pushes,
   removeWorkspaces,
   resetState,
@@ -37,7 +35,6 @@ import {
 
 const PLAINTEXT = 'FAKE_FIX_ROUND_secret_value_0099'
 const BOM = String.fromCodePoint(0xfe_ff)
-const oldFormat = (key: string) => `Failed to change default: ${oldFormatRefusal(key)}`
 
 const listedSecret = (files: Record<string, string> = {}) => {
   resetState()
@@ -48,12 +45,6 @@ const listedSecret = (files: Record<string, string> = {}) => {
 const unlistedSecret = () => {
   listedSecret()
   state.listed = []
-}
-
-const twin = () => {
-  listedSecret({'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password'))})
-  state.listed = [{key: 'db.password', type: 'config', valueType: 'string'}]
-  state.documents = {'db.password': oldFormatConfig('db.password')}
 }
 
 /** Make removing a snapshot directory fail, as a locked temp dir on Windows would (validator rmfail.cjs). */
@@ -205,10 +196,7 @@ describe('secret write commands: fix round (qfg-mol-hle PR 3b)', function () {
   })
 
   describe('S5(a): change-request and env-var flags are refused on every kind of secret', () => {
-    for (const [label, setup] of [
-      ['a secret the server does not list', unlistedSecret],
-      ['a key in both configs/ (old format) and secrets/', twin],
-    ] as const) {
+    for (const [label, setup] of [['a secret the server does not list', unlistedSecret]] as const) {
       for (const [argv, message] of [
         [['--propose', `--value=${PLAINTEXT}`], /^Change requests cannot carry secrets yet/],
         [['--cr=3', `--value=${PLAINTEXT}`], /^Change requests cannot carry secrets yet/],
@@ -466,22 +454,6 @@ describe('secret write commands: fix round (qfg-mol-hle PR 3b)', function () {
         const written = fs.readFileSync(path.join(dir, 'secrets', 'db.password.json'), 'utf8')
         expect(JSON.parse(written)).to.deep.equal(JSON.parse(pushes()[0].files[0].afterJson))
       })
-  })
-
-  describe('S6: the old-format refusal says what to do now', () => {
-    test
-      .do(twin)
-      .do(() => {
-        workspace({
-          'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password')),
-          'quonfig.json': TWO_KEYSETS,
-        })
-      })
-      .stdout()
-      .stderr()
-      .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`, '--confirm'])
-      .catch((error) => expect(error.message).to.equal(oldFormat('db.password')))
-      .it('names the newest release with the old write path and qfg secret migrate')
   })
 
   describe('N1 to N3', () => {

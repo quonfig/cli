@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.0 - 2026-12-10
+
+- **feat(secrets): a keyset env var may hold a private key of a newer secret format.** An entry such as `qf2-priv-...` (any `qfN-priv-` with N of 2 or more) in `QUONFIG_KEYSET`, `QUONFIG_KEYSET_PROD`, ... is skipped instead of failing the whole keyset. qfg prints one warning to stderr naming the keyset, the entry's position and its version (never the key), and `qfg secret status` shows it as `entry N is a future-version key (qf2), ignored`. A keyset that holds only such entries reads as holding no qf1 keys, so a qf1 value on it fails with "key not held", not "keyset invalid". Every other bad entry (a malformed `qf1-priv-`, `qf0-priv-`, upper case, a public key, whitespace inside, `;` separators) still makes the keyset invalid. This is the first qfg release that is safe to run with a qf2 key in a keyset env var. (qfg-0wbpl.2)
+
+- **remove(secrets): the last of the old secret format (`decryptWith`).** No Quonfig service or workspace holds it any more. (qfg-8seuf.29.2)
+  - `qfg get` and `qfg run` no longer recognise an old-format value to refuse it with a pointer to qfg 0.14.
+  - `qfg set-default` no longer checks for old-format values in `configs/` (and in a change request's copy with `--cr`) or refuses them; its help no longer describes that refusal. A secret write on a key that is a config is refused as "is a config" like any other.
+  - `qfg set-default --secret` and `qfg delete <secret>` no longer mention a `configs/` copy of the key ("transition twin"): the push hook does not allow one.
+  - `qfg secret status` no longer counts old-format values in `configs/`; the `oldFormat` member is gone from its `--json` report.
+  - `qfg info`, `qfg cr show` and other masked views no longer special-case `decryptWith`: a confidential value is redacted as confidential, and a qf1 value as encrypted.
+  - `qfg migrate` from Launch no longer rewrites `decryptWith` key references.
+  - Kept on purpose, permanently: `qfg verify` and the Gitea push hook still reject `decryptWith` anywhere in a config or secret, by name, because qfg 0.14 and older can still write it.
+
 ## 0.15.1 - 2026-12-03
 
 - **fix(verify): a log level may roll out without stored variants.** `qfg verify` and the push hook now accept a `weighted_values` rule on a log level whose `variants` is empty, the same way they accept one on a bool: the six levels (TRACE, DEBUG, INFO, WARN, ERROR, FATAL) are its implicit variants in the app. Each rollout entry must still be a legal log level. A rollout on any other value type still needs stored variants. (qfg-o0t7j)

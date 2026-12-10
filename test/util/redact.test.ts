@@ -58,15 +58,12 @@ describe('redact helper (qfg-38lp)', () => {
   it('scrubs unencrypted confidential rule values out of a stored document', () => {
     const doc = {
       default: {rules: [{value: {confidential: true, type: 'string', value: 'sk_live_FAKE_0123456789'}}]},
-      environments: [
-        {id: 'p', rules: [{value: {confidential: true, decryptWith: 'k', type: 'string', value: 'a--b--c'}}]},
-      ],
+      environments: [{id: 'p', rules: [{value: {confidential: true, type: 'string', value: 'FAKE_ENV_plaintext_42'}}]}],
       key: 'x',
     }
     const scrubbed = JSON.stringify(scrubConfidentialValues(doc))
     expect(scrubbed).to.not.contain('sk_live_FAKE_0123456789')
-    // ciphertext is not plaintext; it stays
-    expect(scrubbed).to.contain('a--b--c')
+    expect(scrubbed).to.not.contain('FAKE_ENV_plaintext_42')
   })
 
   it('last4 is the last four characters (code points), with control characters escaped (qfg-mol-hle N6)', () => {

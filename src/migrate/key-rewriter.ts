@@ -321,7 +321,7 @@ export function resolveKey(sourceKey: string, namespace: KeyNamespace = 'default
  * qfg-hbuy.11: the final key for `sourceKey` ONLY when this run (or a
  * persisted plan) actually mapped it, else null. For rewriting by-key
  * REFERENCES whose target may legitimately live outside the import — a
- * config's `schemaKey` or a value's `decryptWith` can point at a pre-existing
+ * config's `schemaKey` can point at a pre-existing
  * workspace key the migrator does not own; those must be left untouched
  * rather than speculatively sanitized (default namespace only — both fields
  * reference configs/schemas, never segments).

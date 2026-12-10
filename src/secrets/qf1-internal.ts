@@ -252,16 +252,66 @@ export type HeldKey = {privateKey: Uint8Array; publicKey: Uint8Array}
 const ENV_STRIP_RE = /^[\t\n\r ]+|[\t\n\r ]+$/g
 
 /**
+ * Spec 6.2 step 4 (revised by qfg-0wbpl.1): a private entry of a FUTURE qf
+ * version (qf2, qf3, ..., qf10, ...). Such an entry is skipped, not parsed and
+ * not counted, so a keyset can hold a qf2 key next to its qf1 keys before this
+ * version of qfg reads qf2. Anything else that is not a qf1 private key (qf0,
+ * upper case, a public entry, a bad character, whitespace inside) is still
+ * keyset_invalid. Trade-off accepted in the spec: a typo in the version digit
+ * gives a warning and key_not_held instead of failing the whole keyset.
+ */
+const FUTURE_PRIVATE_ENTRY_RE = /^(qf(?:[2-9]|[1-9]\d+))-priv-[\w-]+$/
+
+/** A skipped future-version entry: its 1-based position and version prefix (`qf2`). Never its body. */
+export type SkippedKeyEntry = {entry: number; version: string}
+
+export type ParsedKeysetEnv = {held: Map<string, HeldKey>; skipped: SkippedKeyEntry[]}
+
+/**
+ * Where the warning about skipped entries goes. The library itself never
+ * writes output (qf1-leaks.test.ts), so the default drops it; the command base
+ * class (src/index.ts) installs a sink that prints it to stderr.
+ */
+let keysetWarningSink: (message: string) => void = () => {}
+
+/** Replace the warning sink; returns a function that restores the previous one (tests, commands with --json). */
+export function setKeysetWarningSink(sink: (message: string) => void): () => void {
+  const previous = keysetWarningSink
+  keysetWarningSink = sink
+  return () => {
+    keysetWarningSink = previous
+  }
+}
+
+/** The one warning for a parse that skipped entries. Names the keyset, positions and versions only. */
+export function skippedEntriesWarning(keyset: string, skipped: readonly SkippedKeyEntry[]): string {
+  const where = skipped.map((s) => `entry ${s.entry} (${s.version})`).join(', ')
+  const one = skipped.length === 1
+  return (
+    `Warning: ${shownKeysetName(keyset)} ${where} ${one ? 'is a private key' : 'are private keys'} of a newer ` +
+    `secret format than this version of qfg reads; ${one ? 'it is' : 'they are'} ignored.`
+  )
+}
+
+/**
  * Parse a keyset env var value into fingerprint -> key. `value` undefined means
  * the variable is unset. Entries with the same public key collapse; two
- * different public keys with one fingerprint make the keyset invalid.
+ * different public keys with one fingerprint make the keyset invalid. A
+ * future-version entry is skipped with one warning (spec 6.2 step 4).
  */
 export function parseKeysetEnv(keyset: string, value: string | undefined): Map<string, HeldKey> {
+  const {held, skipped} = parseKeysetEnvDetailed(keyset, value)
+  if (skipped.length > 0) keysetWarningSink(skippedEntriesWarning(keyset, skipped))
+  return held
+}
+
+/** parseKeysetEnv without the warning: the held keys plus the skipped future-version entries. */
+export function parseKeysetEnvDetailed(keyset: string, value: string | undefined): ParsedKeysetEnv {
   return parseKeysetEnvWith(parsePrivateKeyEntry, keyset, value)
 }
 
 /**
- * parseKeysetEnv with the entry parser injectable (tests only). Only a
+ * parseKeysetEnvDetailed with the entry parser injectable (tests only). Only a
  * Qf1Error `invalid_key_entry` from the parser becomes `keyset_invalid`; any
  * other error is a bug and propagates.
  */
@@ -269,7 +319,7 @@ export function parseKeysetEnvWith(
   parseEntry: (entry: string) => Uint8Array,
   keyset: string,
   value: string | undefined,
-): Map<string, HeldKey> {
+): ParsedKeysetEnv {
   const shown = shownKeysetName(keyset)
   if (value === undefined || value === null) {
     return fail('keyset_missing', `this machine has no ${shown}`, {keyset})
@@ -282,7 +332,14 @@ export function parseKeysetEnvWith(
   if (entries.length === 0) return fail('keyset_missing', `${shown} is set but holds no keys`, {keyset})
 
   const held = new Map<string, HeldKey>()
+  const skipped: SkippedKeyEntry[] = []
   for (const [index, entry] of entries.entries()) {
+    const future = FUTURE_PRIVATE_ENTRY_RE.exec(entry)
+    if (future) {
+      skipped.push({entry: index + 1, version: future[1]})
+      continue
+    }
+
     let privateKey: Uint8Array
     try {
       privateKey = parseEntry(entry)
@@ -308,7 +365,7 @@ export function parseKeysetEnvWith(
     held.set(fp, {privateKey, publicKey})
   }
 
-  return held
+  return {held, skipped}
 }
 
 // ── Ciphertext string (spec 3) ──────────────────────────────────────────

@@ -7,11 +7,6 @@ import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 const validKey = 'my-string-list-key'
 const secretKey = 'a.secret.config.reforge'
 
-// An old-format (decryptWith) ciphertext, as an un-converted workspace still returns it.
-const CIPHERTEXT = '652cf03ad4e252bb9b69c9--03bbdb754d1923b2a3c5bfc3--ebb8c20805482ce013b1fd68cad57d69'
-
-const TEST_ENCRYPTION_KEY_HEX = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-
 describe('get', () => {
   before(() => {
     setupTestAuth()
@@ -21,7 +16,6 @@ describe('get', () => {
     server.resetHandlers()
     resetClientCache()
     delete process.env.TEST_CLI_PROVIDED_VAR
-    delete process.env.TEST_CLI_ENCRYPTION_KEY
   })
   after(() => {
     server.close()
@@ -89,42 +83,6 @@ describe('get', () => {
       const output = JSON.parse(ctx.stdout) as {error: {message: string; missingEnvVar?: string}}
       expect(output.error.missingEnvVar).to.equal('TEST_CLI_PROVIDED_VAR')
       expect(output.error.message).to.be.a('string').and.to.have.length.greaterThan(0)
-    })
-
-  // qfg-8seuf.21: an old-format (decryptWith) value is no longer decrypted.
-  // The server may still return one from a workspace that was never
-  // converted; get refuses it, never prints the ciphertext, and points at
-  // qfg 0.14's `qfg secret migrate`. The old key env var is not consulted.
-  for (const reveal of [false, true]) {
-    test
-      .do(() => {
-        process.env.TEST_CLI_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY_HEX
-      })
-      .stdout()
-      .stderr()
-      .command(['get', 'encrypted.config', '--environment=[default]', ...(reveal ? ['--reveal'] : [])])
-      .catch((error) => {
-        expect(error.message).to.contain(
-          "Config 'encrypted.config' holds an old-format encrypted value (decryptWith), which this version of qfg no longer reads",
-        )
-        expect(error.message).to.contain('qfg secret migrate')
-        expect(error.message).to.not.contain(CIPHERTEXT)
-      })
-      .it(`refuses an old-format value${reveal ? ' with --reveal' : ''}`, (ctx) => {
-        expect(ctx.stdout).to.not.contain(CIPHERTEXT)
-        expect(ctx.stdout + ctx.stderr).to.not.contain('test-secret')
-      })
-  }
-
-  test
-    .stdout()
-    .stderr()
-    .command(['get', 'encrypted.config', '--json', '--environment=[default]'])
-    .catch((error: {code?: string; encrypted?: boolean} & Error) => {
-      expect(error.message).to.contain('old-format encrypted value (decryptWith)')
-    })
-    .it('refuses an old-format value under --json without printing the ciphertext', (ctx) => {
-      expect(ctx.stdout).to.not.contain(CIPHERTEXT)
     })
 
   test

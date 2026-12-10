@@ -19,7 +19,7 @@ import {
   checkWriterKeysetName,
   decodePublicKeyEntryForWriter,
   mintKeypairWith,
-  parseKeysetEnv,
+  parseKeysetEnvDetailed,
   sealWithEphemeralKey,
 } from './qf1-internal.js'
 
@@ -32,10 +32,12 @@ export {
   type Keypair,
   PRIVATE_KEY_PREFIX,
   PUBLIC_KEY_PREFIX,
+  type ParsedKeysetEnv,
   Qf1Error,
   type Qf1ErrorCode,
   type Qf1ErrorFields,
   type Qf1Parsed,
+  type SkippedKeyEntry,
   decrypt,
   fingerprint,
   formatPrivateKeyEntry,
@@ -47,6 +49,7 @@ export {
   parsePublicKeyEntry,
   parseQf1,
   publicKeyFromPrivate,
+  setKeysetWarningSink,
   shownKeysetName,
 } from './qf1-internal.js'
 
@@ -91,7 +94,18 @@ export function mintKeypair(existingFingerprints: ReadonlySet<string>): Keypair 
  * The fingerprints a keyset env var value holds, sorted (spec 6.2). For
  * callers that need only which keys are present (status displays): no key
  * material leaves this function. Throws Qf1Error keyset_missing / keyset_invalid.
+ * Skipped future-version entries are not warned about here; a display that
+ * wants them uses keysetEnvSummary.
  */
 export function keysetFingerprints(keyset: string, value: string | undefined): string[] {
-  return [...parseKeysetEnv(keyset, value).keys()].sort()
+  return keysetEnvSummary(keyset, value).held
+}
+
+/** keysetFingerprints plus the skipped future-version entries (position and version only). */
+export function keysetEnvSummary(
+  keyset: string,
+  value: string | undefined,
+): {held: string[]; skipped: Array<{entry: number; version: string}>} {
+  const {held, skipped} = parseKeysetEnvDetailed(keyset, value)
+  return {held: [...held.keys()].sort(), skipped}
 }

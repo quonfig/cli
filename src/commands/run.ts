@@ -4,7 +4,6 @@ import {spawn} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 
 import {APICommand} from '../index.js'
-import {OLD_FORMAT_DETAIL} from '../secrets/old-format.js'
 import {isQf1Row, readQf1} from '../secrets/read-secret.js'
 import {isQf1String} from '../secrets/qf1.js'
 import {getDeliveryUrl} from '../util/domain-urls.js'
@@ -14,7 +13,7 @@ import {resolveRunEnvironmentMode} from '../util/resolve-run-environment.js'
 
 interface Dependency {
   config?: RawConfigWithDependencies
-  dependencyType: 'decryptWith' | 'providedBy'
+  dependencyType: 'providedBy'
   source: string
 }
 
@@ -301,7 +300,7 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
 
   /**
    * Resolve a single RawConfigWithDependencies into a stringified env value.
-   * Mirrors the providedBy / qf1 / old-format handling in commands/get.ts so the
+   * Mirrors the providedBy / qf1 handling in commands/get.ts so the
    * two paths agree on what "the value of this key on the CLI host" means.
    */
   private resolveOne(key: string, config: RawConfigWithDependencies): string | undefined {
@@ -316,11 +315,6 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
       }
 
       value = envValue
-    }
-
-    // qfg-8seuf.21: old-format (decryptWith) values are no longer read.
-    if (config.dependencies?.some((d) => d.dependencyType === 'decryptWith')) {
-      throw new Error(OLD_FORMAT_DETAIL)
     }
 
     // qf1 (plan 3.5): decrypted here with this machine's QUONFIG_KEYSET* key.

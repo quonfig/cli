@@ -119,13 +119,12 @@ const secretConfig = {
           type: 'string',
           value: rawSecret,
           confidential: true,
-          decryptWith: 'prefab.secrets.encryption.key',
         },
       },
     ],
   },
-  // qfg-r3a47: Production has its own encrypted fallback; jeffrey has a
-  // confidential (unencrypted) targeting override above the catch-all.
+  // qfg-r3a47: Production has its own confidential fallback; jeffrey has a
+  // confidential targeting override above the catch-all.
   environments: [
     {
       id: '143',
@@ -136,7 +135,6 @@ const secretConfig = {
             type: 'string',
             value: `${rawSecret}-prod`,
             confidential: true,
-            decryptWith: 'prefab.secrets.encryption.key',
           },
         },
       ],
@@ -160,7 +158,6 @@ const secretConfig = {
             type: 'string',
             value: rawSecret,
             confidential: true,
-            decryptWith: 'prefab.secrets.encryption.key',
           },
         },
       ],

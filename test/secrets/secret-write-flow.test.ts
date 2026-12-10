@@ -16,12 +16,7 @@ import {
   serializeSecretDocument,
   setSecretScopeValue,
 } from '../../src/secrets/secret-doc.js'
-import {
-  SecretRefusal,
-  oldFormatRefusal,
-  planSecretCreate,
-  planSecretUpdate,
-} from '../../src/secrets/secret-write-flow.js'
+import {SecretRefusal, planSecretCreate, planSecretUpdate} from '../../src/secrets/secret-write-flow.js'
 import {type WorkspaceSnapshot, cloneWorkspaceSnapshot} from '../../src/secrets/workspace-snapshot.js'
 import {validateFileMap} from '../../src/verify/validate.js'
 import {bareWorkspaceRepo, configDoc, quonfigJson, testKey, tmpDir} from './plumbing-fixtures.js'
@@ -53,17 +48,6 @@ function existingSecret(key: string): string {
     },
   ]
   return serializeSecretDocument(doc)
-}
-
-const oldFormatConfig = (key: string) => {
-  const doc = JSON.parse(configDoc(key))
-  doc.default.rules[0].value = {
-    confidential: true,
-    decryptWith: 'quonfig.secrets.encryption.key',
-    type: 'string',
-    value: 'aaaa--bbbb--cccc',
-  }
-  return JSON.stringify(doc, null, 2)
 }
 
 const TWO_KEYSETS = quonfigJson({
@@ -241,23 +225,6 @@ describe('secret write planning (qfg-mol-hle PR 3)', function () {
       expect(err.message).to.not.include('no keysets')
     })
 
-    it('N11: an old-format value only inside an environment rule is detected', async () => {
-      const doc = JSON.parse(oldFormatConfig('env.only'))
-      doc.environments = [{id: 'production', rules: [{criteria: always, value: doc.default.rules[0].value}]}]
-      doc.default.rules[0].value = {type: 'string', value: 'plain'}
-      const snap = await snapshotOf({'configs/env.only.json': JSON.stringify(doc), 'quonfig.json': ONE_KEYSET})
-      const err = (await refusal(
-        planSecretUpdate({
-          interactive: false,
-          key: 'env.only',
-          plaintext: PLAINTEXT,
-          replaceTargeting: false,
-          snapshot: snap,
-        }),
-      )) as SecretRefusal
-      expect(err.code).to.equal('old_format')
-    })
-
     it('N11: an update never reports firstSecret', async () => {
       const snap = await snapshotOf({
         'quonfig.json': TWO_KEYSETS,
@@ -353,9 +320,8 @@ describe('secret write planning (qfg-mol-hle PR 3)', function () {
       expect(err.message).to.equal('"qa" is not an environment of this workspace (production, staging)')
     })
 
-    it('refuses an old-format config, a plain config, another family and a missing key, each with its own text', async () => {
+    it('refuses a plain config, another family and a missing key, each with its own text', async () => {
       const snap = await snapshotOf({
-        'configs/legacy.secret.json': oldFormatConfig('legacy.secret'),
         'configs/plain.config.json': configDoc('plain.config'),
         'feature-flags/a.flag.json': configDoc('a.flag').replace('"type": "config"', '"type": "feature_flag"'),
         'quonfig.json': ONE_KEYSET,
@@ -363,7 +329,6 @@ describe('secret write planning (qfg-mol-hle PR 3)', function () {
       })
       const base = {interactive: false, plaintext: PLAINTEXT, replaceTargeting: false, snapshot: snap}
       const cases: Array<[string, string, string]> = [
-        ['legacy.secret', 'old_format', oldFormatRefusal('legacy.secret')],
         [
           'plain.config',
           'is_config',
@@ -379,22 +344,6 @@ describe('secret write planning (qfg-mol-hle PR 3)', function () {
         expect(err.code, key).to.equal(code)
         expect(err.message, key).to.equal(message)
       }
-    })
-
-    it('names the configs/ copy of a key that exists in both directories (the transition twin)', async () => {
-      const snap = await snapshotOf({
-        'configs/db.password.json': oldFormatConfig('db.password'),
-        ...files(),
-      })
-      const plan = await planSecretUpdate({
-        interactive: false,
-        key: 'db.password',
-        plaintext: PLAINTEXT,
-        replaceTargeting: false,
-        snapshot: snap,
-      })
-      expect(plan.twin).to.equal('configs/db.password.json')
-      expect(plan.choice).to.include({keyset: 'QUONFIG_KEYSET', source: 'inherited'})
     })
 
     it('a value on a keyset quonfig.json no longer declares needs --keyset', async () => {

@@ -1,6 +1,5 @@
 /**
- * `set-default --cr <n>` decides confidentiality and the old-format refusal
- * from the document the write is based on: change request #n's version of
+ * `set-default --cr <n>` decides confidentiality from the document the write is based on: change request #n's version of
  * the key when #n already changes it (bead qfg-mol-hle PR 3b, validator B1).
  */
 import {expect, test} from '@oclif/test'
@@ -60,37 +59,5 @@ describe('set-default --cr reads the change request version of the key (qfg-mol-
       const rules = change.document.environments.find((e: {id: string}) => e.id === 'Development').rules
       expect(rules.at(-1).value).to.deep.equal({confidential: true, type: 'string', value: PLAINTEXT})
       expect(sent.split(PLAINTEXT)).to.have.length(2) // only inside the confidential value
-    })
-
-  test
-    .add('handlers', () =>
-      server.use(
-        ...proposeHandlers({
-          detail: crDetail([
-            {
-              after: inCr({
-                confidential: true,
-                decryptWith: 'quonfig.secrets.encryption.key',
-                type: 'string',
-                value: 'aaaa--bbbbbbbbbbbbbbbbbbbbbbbb--cccccccccccccccccccccccccccccccc',
-              }),
-              path: `configs/${KEY}.json`,
-            },
-          ]),
-        }),
-      ),
-    )
-    .stdout()
-    .stderr()
-    .command(['set-default', KEY, '--environment=Development', `--value=${PLAINTEXT}`, '--cr=7'])
-    .catch((error) => {
-      expect(error.message).to.match(
-        new RegExp(`^Failed to change default: ${KEY.replaceAll('.', '\\.')} holds old-format encrypted values`),
-      )
-      expect(error.message).to.not.contain(PLAINTEXT)
-    })
-    .it('old-format only in #7: refused, and the plaintext is never proposed', (ctx) => {
-      expect(proposeCaptured.propose).to.have.length(0)
-      expect(ctx.stdout + ctx.stderr).to.not.contain(PLAINTEXT)
     })
 })

@@ -52,15 +52,6 @@ const metadataHandler = http.post(`${getApiBase()}/api/v1/metadata/list`, () =>
           valueType: 'string',
           version: 1,
         },
-        {
-          description: 'An encrypted config',
-          id: 4,
-          key: 'encrypted.config',
-          name: 'Encrypted Config',
-          type: 'config',
-          valueType: 'string',
-          version: 1,
-        },
       ],
     },
   }),
@@ -74,7 +65,7 @@ const environmentsHandler = http.post(`${getApiBase()}/api/v1/environments/list`
 
 // POST /api/v1/evaluations/evaluate - evaluate configs
 // Returns RawConfigWithDependencies[] — raw stored values + dependency pointers.
-// The CLI resolves providedBy (ENV_VAR) locally (and refuses decryptWith) against its own
+// The CLI resolves providedBy (ENV_VAR) locally against its own
 // process.env. See qfg-c7d for the security background.
 const evaluationHandler = http.post(`${getApiBase()}/api/v1/evaluations/evaluate`, async () => {
   const results = [
@@ -132,43 +123,6 @@ const evaluationHandler = http.post(`${getApiBase()}/api/v1/evaluations/evaluate
         {
           dependencyType: 'providedBy',
           source: 'TEST_CLI_PROVIDED_VAR',
-        },
-      ],
-    },
-    {
-      key: 'encrypted.config',
-      type: 'string',
-      value: '652cf03ad4e252bb9b69c9--03bbdb754d1923b2a3c5bfc3--ebb8c20805482ce013b1fd68cad57d69',
-      confidential: true,
-      metadata: {
-        configRowIndex: 0,
-        conditionalValueIndex: 0,
-        type: 'config',
-        id: '4',
-        valueType: 'string',
-      },
-      dependencies: [
-        {
-          dependencyType: 'decryptWith',
-          source: 'quonfig.encryption.key',
-          config: {
-            key: 'quonfig.encryption.key',
-            type: 'provided',
-            value: {source: 'ENV_VAR', lookup: 'TEST_CLI_ENCRYPTION_KEY'},
-            metadata: {
-              configRowIndex: 0,
-              conditionalValueIndex: 0,
-              type: 'config',
-              id: '5',
-              valueType: 'string',
-            },
-            dependencies: [
-              {
-                dependencyType: 'providedBy',
-                source: 'TEST_CLI_ENCRYPTION_KEY',
-              },
-            ],
-          },
         },
       ],
     },

@@ -270,13 +270,6 @@ describe('the writer can never produce a shape spec 10.2 / decision 24 forbids (
       /sendToClientSdk/,
     ],
     [
-      'decryptWith',
-      (d) => {
-        d.default.rules[0].value.decryptWith = 'x'
-      },
-      /decryptWith/,
-    ],
-    [
       'confidential false',
       (d) => {
         d.default.rules[0].value.confidential = false

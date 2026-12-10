@@ -4,15 +4,14 @@
  * machine's env var for it holds (fingerprints only: held, missing, unset,
  * unparseable), and how many `secrets/` values sit on each key, read from
  * the qf1 header without decrypting. Values on a keyset or key that
- * `quonfig.json` does not declare are flagged, and the old-format
- * `decryptWith` values left in `configs/` are counted. No private key, env
+ * `quonfig.json` does not declare are flagged. No private key, env
  * content or plaintext ever reaches the report or its text. Keys are minted
  * at run time.
  */
 import {expect} from 'chai'
 
 import {encrypt} from '../../src/secrets/qf1.js'
-import {formatSecretStatus, oldFormatAllCopied, secretStatus} from '../../src/secrets/keyset-status.js'
+import {formatSecretStatus, secretStatus} from '../../src/secrets/keyset-status.js'
 import {quonfigJson, testKey} from './plumbing-fixtures.js'
 
 const dev = testKey()
@@ -47,27 +46,7 @@ const MANIFEST = quonfigJson({
 
 function documents(): Map<string, string> {
   return new Map([
-    // An old-format configs/ document with two decryptWith values, and a plain one.
-    [
-      'configs/old.json',
-      JSON.stringify({
-        key: 'old',
-        type: 'config',
-        valueType: 'string',
-        default: {
-          rules: [{criteria: always, value: {confidential: true, decryptWith: 'k', type: 'string', value: 'x--y--z'}}],
-        },
-        environments: [
-          {
-            id: 'production',
-            rules: [
-              {criteria: always, value: {confidential: true, decryptWith: 'k', type: 'string', value: 'x--y--z'}},
-            ],
-          },
-        ],
-        variants: [],
-      }),
-    ],
+    // A configs/ document: not counted.
     [
       'configs/plain.json',
       JSON.stringify({
@@ -246,12 +225,7 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
     expect(formatSecretStatus(report)).to.contain('secrets/v.json variant 0: variants are not allowed in secrets/')
   })
 
-  it('counts the old-format decryptWith values left in configs/', () => {
-    const report = secretStatus({documents: documents(), quonfigJson: MANIFEST}, ENV_ALL)
-    expect(report.oldFormat).to.deep.equal({configs: 1, values: 2})
-  })
-
-  it('text: one block per keyset, the suggestion, the flags and the old-format line', () => {
+  it('text: one block per keyset, the suggestion and the flags', () => {
     const text = formatSecretStatus(
       secretStatus({documents: documents(), quonfigJson: MANIFEST}, {QUONFIG_KEYSET: dev.privateEntry}),
     )
@@ -269,15 +243,12 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
     )
     expect(text).to.contain('1 value on keysets not declared in quonfig.json')
     expect(text).to.contain('secrets/d.json default rule 0: not a qf1 value')
-    expect(text).to.contain('Old-format values (decryptWith) still in configs/: 2 in 1 config')
     noLeaks(text)
   })
 
   describe('staging message fixes before 0.14.0 (qfg-8seuf)', () => {
     const statusText = (env: Record<string, string | undefined>, docs = documents()) =>
-      formatSecretStatus(secretStatus({documents: docs, quonfigJson: MANIFEST}, env), {
-        oldFormatCopied: oldFormatAllCopied(docs),
-      })
+      formatSecretStatus(secretStatus({documents: docs, quonfigJson: MANIFEST}, env))
 
     it('D4: a held key no keyset lists is "not a key of" this keyset, not claimed to be absent elsewhere', () => {
       const text = statusText({QUONFIG_KEYSET_PROD: `${prodNew.privateEntry},${stray.privateEntry}`})
@@ -304,32 +275,6 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
       expect(text).to.contain(
         `QUONFIG_KEYSET_PROD on this machine holds none of these keys; also ${shown(first)}, ${shown(second)}, not keys of QUONFIG_KEYSET_PROD`,
       )
-    })
-
-    it('D5: old-format values without a secrets/ copy keep the migrate hint', () => {
-      expect(oldFormatAllCopied(documents())).to.equal(false)
-      const text = statusText(ENV_ALL)
-      expect(text).to.contain(
-        'Old-format values (decryptWith) still in configs/: 2 in 1 config. `qfg secret migrate` (qfg 0.14) copies them to secrets/.',
-      )
-      expect(text).to.not.contain('--cleanup')
-    })
-
-    it('D5: once every old-format config has its secrets/ copy, it points to migrate --cleanup', () => {
-      const docs = documents()
-      docs.set('secrets/old.json', secretDoc('old', [qf1('QUONFIG_KEYSET', dev.publicEntry)]))
-      expect(oldFormatAllCopied(docs)).to.equal(true)
-      const text = statusText(ENV_ALL, docs)
-      expect(text).to.contain(
-        'Old-format values (decryptWith) still in configs/: 2 in 1 config. Each has its secrets/ copy; once every service reads secrets/, `qfg secret migrate --cleanup` (qfg 0.14) deletes the configs/ copies.',
-      )
-      expect(text).to.not.contain('copies them to secrets/')
-    })
-
-    it('D5: no old-format values means nothing is "copied" and no old-format line', () => {
-      const docs = new Map([...documents()].filter(([file]) => file !== 'configs/old.json'))
-      expect(oldFormatAllCopied(docs)).to.equal(false)
-      expect(statusText(ENV_ALL, docs)).to.not.contain('Old-format values')
     })
   })
 

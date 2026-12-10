@@ -43,14 +43,6 @@ const proposeDeleteSecretError = (key: string): string =>
   `Change requests cannot carry secrets yet; delete it directly with qfg delete ${key} (without --propose / --cr).`
 
 /**
- * L1 (#122 validation): deleting secrets/<key>.json leaves an old-format
- * configs/ copy (the transition twin) live; say so, and how to remove it.
- */
-const deletedTwinNotice = (key: string, twin: string): string =>
-  `Note: ${key} still exists in ${twin} (old format), so the key is still live, and new SDKs will now fail to read it. ` +
-  `Run \`qfg delete ${key}\` again to remove it.`
-
-/**
  * Parse the fresh SHA out of a 409 conflict message of the form
  *   "<path> was modified (expected <oldSha>, got <newSha>)"
  */
@@ -277,7 +269,6 @@ Examples
 
     const outcome = await this.pushSecretDelete(key, flags.workspace ?? flags.profile)
     if ('failure' in outcome) return this.err(`Cannot delete ${key}: ${outcome.failure}`)
-    for (const twin of outcome.twins) this.logToStderr(deletedTwinNotice(key, twin))
     return this.ok(`${checkmark} Deleted secret: ${key} (commit ${outcome.commitSha})`, {
       commitSha: outcome.commitSha,
       key,
@@ -288,7 +279,7 @@ Examples
   private async pushSecretDelete(
     key: string,
     workspace: string | undefined,
-  ): Promise<{commitSha: string; twins: string[]} | {failure: string}> {
+  ): Promise<{commitSha: string} | {failure: string}> {
     let target: Awaited<ReturnType<typeof openCommandSnapshot>>
     try {
       target = await openCommandSnapshot(this, workspace)
@@ -311,11 +302,6 @@ Examples
         }
       }
 
-      // Q9: an old-format copy in configs/ (the transition twin) is not touched.
-      const twins = target.snapshot
-        .findKey(key)
-        .filter((match) => match.dir === 'configs')
-        .map((match) => match.file)
       const {commitSha} = await pushWorkspaceFiles({
         files: [{delete: true, path: file}],
         message: secretCommitMessage({key, verb: 'delete'}),
@@ -323,7 +309,7 @@ Examples
         snapshot: target.snapshot,
         workspaceId: target.workspaceId,
       })
-      return {commitSha, twins}
+      return {commitSha}
     } catch (error) {
       const failure = knownSecretFailure(error)
       if (failure === undefined) throw error

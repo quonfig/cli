@@ -7,7 +7,7 @@
  * them (app-quonfig src/lib/domain/change-request-diff/mask.ts), and so does
  * this module, with the same rules:
  *
- * - An encrypted value (an object with a string `decryptWith`) shows its
+ * - An encrypted value (a `value` string starting `qf1:`) shows its
  *   `value` as `[encrypted]`. On the after side it shows
  *   `[encrypted, changed]` when its ciphertext is not on the before side, so
  *   an untouched secret produces no diff and a changed one shows as changed.
@@ -15,8 +15,8 @@
  *   it against every ciphertext on the before side. The two differ only for a
  *   secret that moved (here: [encrypted]) or one added at a path the before
  *   side lacks (here: [encrypted, changed]); neither ever shows ciphertext.
- * - Confidential plaintext (`type` is a string, `confidential: true`, no
- *   `decryptWith`, `type` is not `provided`) shows as
+ * - Confidential plaintext (`type` is a string, `confidential: true`, not
+ *   encrypted, `type` is not `provided`) shows as
  *   `[confidential *****<md5[0:5]>, N chars]`, the audit trail's form.
  * - Text that does not parse as JSON is left as it is, like the web page.
  *
@@ -36,12 +36,11 @@ type Obj = Record<string, unknown>
 
 const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** A decryptWith value, or a qf1 value (a string starting `qf1:`, qfg-mol-hle): both are ciphertext. */
-const isEncrypted = (v: unknown): v is Obj =>
-  isObject(v) && (typeof v.decryptWith === 'string' || (typeof v.value === 'string' && v.value.startsWith('qf1:')))
+/** A qf1 value (a string starting `qf1:`, qfg-mol-hle): ciphertext. */
+const isEncrypted = (v: unknown): v is Obj => isObject(v) && typeof v.value === 'string' && v.value.startsWith('qf1:')
 
 const isConfidentialPlaintext = (v: Obj): boolean =>
-  typeof v.type === 'string' && 'value' in v && v.confidential === true && !v.decryptWith && v.type !== 'provided'
+  typeof v.type === 'string' && 'value' in v && v.confidential === true && v.type !== 'provided'
 
 const plaintextOf = (value: unknown): string => (typeof value === 'string' ? value : (JSON.stringify(value) ?? ''))
 
@@ -51,10 +50,9 @@ export const confidentialToken = (value: unknown): string => {
   return `[confidential ${fingerprint(plaintext)}, ${plaintext.length} chars]`
 }
 
-const ciphertextKey = (node: Obj): string =>
-  `${typeof node.decryptWith === 'string' ? node.decryptWith : 'qf1'}\u0000${JSON.stringify(node.value)}`
+const ciphertextKey = (node: Obj): string => JSON.stringify(node.value)
 
-/** Every encrypted value's (decryptWith, ciphertext) in a parsed document. */
+/** Every encrypted value's ciphertext in a parsed document. */
 function collectCiphertexts(node: unknown, out: Set<string>): Set<string> {
   if (isEncrypted(node)) {
     out.add(ciphertextKey(node))

@@ -251,7 +251,7 @@ When this flag has done its job, mark readyForCleanup: true in the UI and run \`
     }
 
     // A secret is a qf1 document in secrets/, written through the workspace
-    // push route; never configs/create, never decryptWith. Its value is
+    // push route; never configs/create. Its value is
     // asked for only after the refusals that do not need it (validator D6).
     if (secret.selected) return this.createSecret(key, providedValue, {...flags, keyset: secret.keyset})
 

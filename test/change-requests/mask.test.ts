@@ -14,8 +14,8 @@ import type {ChangeRequestDetail, ChangeRequestFile} from '../../src/change-requ
 import {maskFile} from '../../src/change-requests/mask.js'
 import {renderMergeSummary, renderShow} from '../../src/change-requests/render.js'
 
-const CIPHER_OLD = 'aaaa1111bbbb2222cccc3333--dddd4444eeee5555--ffff6666aaaa7777'
-const CIPHER_NEW = '9999888877776666--5555444433332222--1111000099998888'
+const CIPHER_OLD = 'qf1:QUONFIG_KEYSET:0a1b2c3d:aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa7777'
+const CIPHER_NEW = 'qf1:QUONFIG_KEYSET:0a1b2c3d:9999888877776666555544443333222211110000999988887777'
 const PLAIN = 'hunter2-confidential-plaintext'
 const fp = (s: string) => `*****${createHash('md5').update(s).digest('hex').slice(0, 5)}`
 
@@ -29,7 +29,7 @@ const configText = (cipher: string, confidential: string, extra = '') =>
         rules: [
           {
             criteria: [{operator: 'ALWAYS_TRUE'}],
-            value: {type: 'string', value: cipher, confidential: true, decryptWith: 'cr41.key'},
+            value: {type: 'string', value: cipher, confidential: true},
           },
         ],
       },

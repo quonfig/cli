@@ -56,72 +56,6 @@ function resolveSegmentRef(valueToMatch: unknown): void {
 }
 
 /**
- * qfg-hbuy.11: a value's `decryptWith` names the CONFIG KEY holding its
- * AES-GCM key — a by-key reference, exactly like an IN_SEG segment ref. When
- * the referenced config was renamed by the key rewriter the reference must
- * follow, or the config can never decrypt. A key absent from the map points
- * at a pre-existing workspace config the import does not own — left
- * untouched. Recurses into weighted_values so encrypted variant splits are
- * covered too.
- */
-function rewriteValueKeyRefs(value: unknown): void {
-  if (!value || typeof value !== 'object') return
-  const v = value as {decryptWith?: unknown; type?: unknown; value?: unknown}
-  if (typeof v.decryptWith === 'string') {
-    const mapped = resolveMappedKey(v.decryptWith)
-    if (mapped !== null) v.decryptWith = mapped
-  }
-
-  if (v.type === 'weighted_values') {
-    const inner = v.value as unknown
-    let entries: unknown[] = []
-    if (Array.isArray(inner)) {
-      entries = inner
-    } else if (inner && typeof inner === 'object') {
-      const wvs = (inner as {weightedValues?: unknown}).weightedValues
-      if (Array.isArray(wvs)) entries = wvs
-    }
-
-    for (const entry of entries) {
-      if (entry && typeof entry === 'object' && (entry as {value?: unknown}).value) {
-        rewriteValueKeyRefs((entry as {value?: unknown}).value)
-      }
-    }
-  }
-}
-
-/**
- * qfg-hbuy.11: walk every value position that can carry `decryptWith`
- * (default rules, per-environment rules, variants) and rewrite the reference
- * through the final key map. Mirrors normalizeJsonValuesInConfig's traversal.
- */
-function rewriteKeyReferencesInConfig(out: Record<string, unknown>): void {
-  const walkRules = (rules: unknown): void => {
-    if (!Array.isArray(rules)) return
-    for (const rule of rules) {
-      if (!rule || typeof rule !== 'object') continue
-      const r = rule as {value?: unknown}
-      if (r.value) rewriteValueKeyRefs(r.value)
-    }
-  }
-
-  const defaultSection = out.default as {rules?: unknown} | undefined
-  if (defaultSection) walkRules(defaultSection.rules)
-
-  if (Array.isArray(out.environments)) {
-    for (const env of out.environments as Array<Record<string, unknown>>) {
-      walkRules(env.rules)
-    }
-  }
-
-  if (Array.isArray(out.variants)) {
-    for (const variant of out.variants as Array<Record<string, unknown>>) {
-      if (variant && variant.value) rewriteValueKeyRefs(variant.value)
-    }
-  }
-}
-
-/**
  * qfg-l18w / qfg-0q1f: Operators Quonfig accepts in rule criteria. Mirrors
  * the `OperatorSchema` enum in cli/src/verify/validate.ts (and app-quonfig's
  * config-schemas.ts). All currently-known Launch operators are supported;
@@ -557,10 +491,6 @@ export function transformConfig(
   }
 
   normalizeJsonValuesInConfig(out)
-
-  // qfg-hbuy.11: rewrite `decryptWith` references AFTER json-normalization so
-  // the walker sees the final value shapes.
-  rewriteKeyReferencesInConfig(out)
 
   normalizeWeightsInConfig(out, onNormalizedWeights)
 
