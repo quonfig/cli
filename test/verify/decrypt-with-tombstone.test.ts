@@ -118,7 +118,8 @@ describe('decryptWith tombstone (permanent, qfg-8seuf.29.2)', () => {
       for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) walk(full)
-        else if (/decryptwith|decrypt_with/i.test(fs.readFileSync(full, 'utf8'))) hits.push(path.relative(src, full))
+        else if (/decryptwith|decrypt_with/i.test(fs.readFileSync(full, 'utf8')))
+          hits.push(path.relative(src, full).split(path.sep).join('/'))
       }
     }
 
