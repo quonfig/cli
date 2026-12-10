@@ -549,7 +549,7 @@ Related commands:
           // qfg-38lp: a confidential (unencrypted) value is redacted, as in text mode.
           // A qf1 value shows its redacted display too, never the ciphertext.
           const valueToShow =
-            (shownRule.value?.confidential && !shownRule.value?.decryptWith) || isQf1String(shownRule.value?.value)
+            shownRule.value?.confidential || isQf1String(shownRule.value?.value)
               ? this.redactedValue(shownRule.value)
               : shownRule.value.value
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -571,8 +571,7 @@ Related commands:
               // Extract just the value without formatting; a confidential
               // override is redacted, never the plaintext (qfg-r3a47).
               const overrideValue =
-                (overrideRule.value?.confidential && !overrideRule.value?.decryptWith) ||
-                isQf1String(overrideRule.value?.value)
+                overrideRule.value?.confidential || isQf1String(overrideRule.value?.value)
                   ? this.redactedValue(overrideRule.value)
                   : overrideRule.value.value
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -599,7 +598,6 @@ Related commands:
     // The read's message is not shown (info displays the error class only),
     // so no key is passed for it.
     if (isQf1String(raw)) return redactedDisplay(qf1Summary(raw, readQf1('', raw, process.env)))
-    if (value.decryptWith) return redactedDisplay(redactedSummary({ciphertext: text}))
     if (value.confidential) return redactedDisplay(redactedSummary({plaintext: text}))
     return undefined
   }

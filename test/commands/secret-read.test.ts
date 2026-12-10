@@ -13,8 +13,6 @@ import {bareWorkspaceRepo, tmpDir} from '../secrets/plumbing-fixtures.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import {
   KEYSET,
-  OLD_KEY_HEX,
-  OLD_PLAINTEXT,
   PLAINTEXT,
   SECRET,
   deliveredConfig,
@@ -110,6 +108,21 @@ describe('qf1 secret reads (qfg-mol-hle PR 4)', function () {
         expect(ctx.stdout.trim()).to.equal(PLAINTEXT)
       })
 
+    // qfg-0wbpl.2 (spec 6.2 step 4): a future-version entry is skipped with one stderr warning.
+    test
+      .env({[KEYSET]: `${key.privateEntry},qf3-priv-FUTURE_body_not_shown`})
+      .stdout()
+      .stderr()
+      .command(['get', 'db.password', '--environment=production', '--reveal', '--json'])
+      .it('--reveal reads past a qf3-priv entry, warning on stderr only, never the entry body', (ctx) => {
+        expect(JSON.parse(ctx.stdout)['db.password']).to.equal(PLAINTEXT)
+        expect(ctx.stdout).to.not.include('Warning')
+        expect(ctx.stderr).to.include(
+          `Warning: ${KEYSET} entry 2 (qf3) is a private key of a newer secret format than this version of qfg reads; it is ignored.`,
+        )
+        expect(ctx.stdout + ctx.stderr).to.not.include('FUTURE_body')
+      })
+
     test
       .env({[KEYSET]: undefined})
       .stdout()
@@ -167,19 +180,6 @@ describe('qf1 secret reads (qfg-mol-hle PR 4)', function () {
         expect(ctx.stdout).to.not.include(SECRET)
         expect(ctx.stdout).to.match(/^\[encrypted /)
       })
-
-    test
-      .env({QFG_TEST_OLD_KEY: OLD_KEY_HEX})
-      .stdout()
-      .stderr()
-      .command(['get', 'old.secret', '--environment=production', '--reveal'])
-      .catch((error) => {
-        expect(error.message).to.include('old-format encrypted value (decryptWith)')
-        expect(error.message).to.not.include(OLD_PLAINTEXT)
-      })
-      .it('qfg-8seuf.21: an old decryptWith row is refused, even with its old key set', (ctx) => {
-        expect(ctx.stdout).to.not.include(OLD_PLAINTEXT)
-      })
   })
 
   describe('qfg run (plan 3.7)', () => {
@@ -194,39 +194,7 @@ describe('qf1 secret reads (qfg-mol-hle PR 4)', function () {
       })
 
     test
-      .env({...withKey, QFG_TEST_OLD_KEY: OLD_KEY_HEX})
-      .stdout()
-      .stderr()
-      .command([
-        'run',
-        '--env=DB=db.password',
-        '--env=OLD=old.secret',
-        '--environment=production',
-        '--',
-        ...childChecks({DB: PLAINTEXT, OLD: OLD_PLAINTEXT}),
-      ])
-      .catch((error) => {
-        expect(childExit(error)).to.equal(undefined)
-        expect(error.message).to.include('old-format encrypted value (decryptWith)')
-      })
-      .it('qfg-8seuf.21: an unmigrated decryptWith row fails the run before spawn', (ctx) => {
-        expect(ctx.stdout + ctx.stderr).to.not.include(OLD_PLAINTEXT)
-      })
-
-    test
-      .do(() => resetReadState([rows.oldFormat]))
-      .env({QFG_TEST_OLD_KEY: OLD_KEY_HEX})
-      .stdout()
-      .stderr()
-      .command(['run', '--env=OLD=old.secret', '--environment=production', '--', ...childChecks({OLD: OLD_PLAINTEXT})])
-      .catch((error) => {
-        expect(childExit(error)).to.equal(undefined)
-        expect(error.message).to.include('old-format encrypted value (decryptWith)')
-      })
-      .it('qfg-8seuf.21: new qfg against an old server refuses the configs/ copy')
-
-    test
-      .do(() => resetReadState([rows.oldFormat]))
+      .do(() => resetReadState([]))
       .env(withKey)
       .stdout()
       .stderr()

@@ -6,16 +6,13 @@ import autocomplete from '../util/autocomplete.js'
 import getEnvironment from '../ui/get-environment.js'
 import isInteractive from '../util/is-interactive.js'
 import nameArg from '../util/name-arg.js'
-import {oldFormatMessage} from '../secrets/old-format.js'
 import {isQf1Row, qf1Summary, readQf1} from '../secrets/read-secret.js'
 import {redactedDisplay, redactedSummary} from '../util/redact.js'
 
 // Mirrors sdk-node's RawConfigWithDependencies. The /evaluations/evaluate
 // endpoint returns an array of these (qfg-c7d.2) — raw stored values plus
 // dependency pointers for providedBy chains. ENV_VAR resolution and qf1
-// decryption happen locally on the CLI host, never on the server. A
-// `decryptWith` dependency marks an old-format value, which qfg no longer
-// reads (qfg-8seuf.21).
+// decryption happen locally on the CLI host, never on the server.
 interface EvaluationMetadata {
   conditionalValueIndex: number
   configRowIndex: number
@@ -27,7 +24,7 @@ interface EvaluationMetadata {
 
 interface Dependency {
   config?: RawConfigWithDependencies
-  dependencyType: 'decryptWith' | 'providedBy'
+  dependencyType: 'providedBy'
   source: string
 }
 
@@ -174,12 +171,6 @@ the key). To inject secrets into a process, prefer \`qfg run\`.`
 
       value = envValue
       this.logToStderr(`Successfully resolved config '${key}' from env var`)
-    }
-
-    // qfg-8seuf.21: old-format (decryptWith) values are no longer read. The
-    // ciphertext is never printed.
-    if (config.dependencies?.some((dep) => dep.dependencyType === 'decryptWith')) {
-      return this.err(oldFormatMessage(key), {[key]: null, encrypted: true, error: {code: 'old-format'}})
     }
 
     // qf1 (plan 3.5): a secret row, or any qf1 string, after the providedBy

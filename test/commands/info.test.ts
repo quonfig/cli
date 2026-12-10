@@ -188,10 +188,10 @@ No evaluations found for the past 24 hours
     test
       .stdout()
       .command(['info', secretKey])
-      .it('decrypts a secret', (ctx) => {
+      .it('redacts a confidential value', (ctx) => {
         expect(ctx.stdout).not.contains(rawSecret)
-        // qfg-r3a47: the SDK-matching fingerprint of the ciphertext, not a bare tag.
-        expect(ctx.stdout).to.match(/- Default: \[encrypted \*{5}[\da-f]{5}]/)
+        // qfg-r3a47: the SDK-matching fingerprint, not a bare tag.
+        expect(ctx.stdout).to.match(/- Default: \[confidential \*{5}[\da-f]{5}, \d+ chars/)
       })
 
     test
@@ -355,7 +355,7 @@ No evaluations found for the past 24 hours
       .it('shows each environment a secret fallback fingerprint instead of [see rules]', (ctx) => {
         expect(ctx.stdout).not.contains(rawSecret)
         expect(ctx.stdout).not.contains(confidentialOverridePlaintext)
-        expect(ctx.stdout).to.match(/- Production: \[encrypted \*{5}[\da-f]{5}]/)
+        expect(ctx.stdout).to.match(/- Production: \[confidential \*{5}[\da-f]{5}, \d+ chars/)
         expect(ctx.stdout).to.match(/- jeffrey: \[override] \[confidential \*{5}[\da-f]{5}, 23 chars, ends …0002]/)
       })
 

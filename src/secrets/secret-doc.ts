@@ -5,7 +5,7 @@
  * A secret is shaped like a config, with the storage restrictions of
  * decision 24: every rule value is `{type: "string", value: "qf1:...",
  * confidential: true}`; no `weighted_values`, no `provided`, no `variants`,
- * `sendToClientSdk` false or absent, never `decryptWith`.
+ * `sendToClientSdk` false or absent.
  * `assertWritableSecretDocument` enforces those shape rules, and
  * `serializeSecretDocument` (the only way this module turns a document into
  * text) runs it. That is a shape guard, not the whole hook: what depends on
@@ -274,7 +274,6 @@ export function assertWritableSecretDocument(doc: unknown): asserts doc is Secre
       if (value.type === 'weighted_values') refuse(`${where}: weighted_values are not allowed in a secret`)
       if (value.type === 'provided') refuse(`${where}: provided values are not allowed in a secret`)
       if (value.type !== 'string') refuse(`${where}: a secret value must have type "string"`)
-      if (Object.hasOwn(value, 'decryptWith')) refuse(`${where}: decryptWith must not appear on a secret value`)
       if (value.confidential !== true) refuse(`${where}: a secret value must set confidential: true`)
       const parsed = qf1Of(value)
       if (!parsed) refuse(`${where}: the value is not a qf1 string`)

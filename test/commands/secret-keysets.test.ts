@@ -490,7 +490,6 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
           valuesOnUndeclaredKeys: 0,
           valuesOnUndeclaredKeysets: 0,
         })
-        expect(out.oldFormat).to.deep.equal({configs: 0, values: 0})
         expect(ctx.stdout).to.not.contain('garbage')
         leakFree(ctx.stdout, ctx.stderr)
       })
@@ -510,49 +509,5 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
         expect(ctx.stdout).to.contain('1 value on keysets not declared in quonfig.json')
         leakFree(ctx.stdout, ctx.stderr)
       })
-
-    // qfg-8seuf D5: after `qfg secret migrate --apply` the configs/ copy is
-    // still there next to its secrets/ copy; the hint is the cleanup, not migrate.
-    const oldConfig = (key: string) =>
-      JSON.stringify({
-        key,
-        type: 'config',
-        valueType: 'string',
-        default: {
-          rules: [{criteria: always, value: {confidential: true, decryptWith: 'k', type: 'string', value: 'x--y--z'}}],
-        },
-        environments: [],
-        variants: [],
-      })
-
-    for (const copied of [false, true]) {
-      test
-        .env({QUONFIG_KEYSET: undefined, QUONFIG_KEYSET_PROD: undefined})
-        .stdout()
-        .stderr()
-        .do(() => {
-          const f: Record<string, string> = files()
-          f['configs/a.json'] = oldConfig('a')
-          f['configs/legacy.json'] = oldConfig('legacy')
-          if (copied) f['secrets/legacy.json'] = doc('legacy', [qf1('QUONFIG_KEYSET', dev.publicEntry)])
-          workspace(f)
-        })
-        .command(['secret status'])
-        .it(
-          `D5: the old-format hint ${copied ? 'points to --cleanup once every value has its secrets/ copy' : 'stays migrate while one has no secrets/ copy'}`,
-          (ctx) => {
-            expect(ctx.stdout).to.contain('Old-format values (decryptWith) still in configs/: 2 in 2 configs.')
-            if (copied) {
-              expect(ctx.stdout).to.contain('`qfg secret migrate --cleanup` (qfg 0.14) deletes the configs/ copies')
-              expect(ctx.stdout).to.not.contain('copies them to secrets/')
-            } else {
-              expect(ctx.stdout).to.contain('`qfg secret migrate` (qfg 0.14) copies them to secrets/.')
-              expect(ctx.stdout).to.not.contain('--cleanup')
-            }
-
-            leakFree(ctx.stdout, ctx.stderr)
-          },
-        )
-    }
   })
 })

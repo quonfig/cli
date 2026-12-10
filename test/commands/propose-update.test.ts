@@ -4,7 +4,6 @@
  * Command tests run dist/: `yarn build` first.
  */
 
-import {oldFormatUncheckedRefusal} from '../../src/secrets/secret-write-flow.js'
 import {expect, test} from '@oclif/test'
 import {HttpResponse, http} from 'msw'
 
@@ -173,22 +172,6 @@ describe('--propose on update commands (qfg-5bjew.37)', () => {
         expect(error.message).to.equal('--title and --description need --propose (or --cr <n>)')
       })
       .it('--title without --propose is refused')
-
-    // An old-format (decryptWith) secret is never written again, proposed
-    // or not (qfg-mol-hle, plan Q6, Q7): refused before anything is sent.
-    test
-      .add('handlers', () => server.use(...proposeHandlers()))
-      .stdout()
-      .stderr()
-      .command(['set-default', 'robocop-secret', '--environment=Staging', '--value=hunter2', '--propose', '--json'])
-      .catch((error) => {
-        expect(error.message).to.equal(`Failed to change default: ${oldFormatUncheckedRefusal('robocop-secret')}`)
-        expect(proposeCaptured.propose).to.have.length(0)
-        expect(error.message).to.not.contain('hunter2')
-      })
-      .it('--propose on an old-format encrypted config is refused and nothing is proposed', (ctx) => {
-        expect(ctx.stdout + ctx.stderr).to.not.contain('hunter2')
-      })
   })
 
   describe('set-default --cr <n>', () => {
@@ -355,17 +338,6 @@ describe('--propose on update commands (qfg-5bjew.37)', () => {
           'qfg set-default feature-flag.simple --environment=Development --value=true --confirm --json --propose',
         )
       })
-
-    test
-      .add('forbidden', forbidden('configs/update', MESSAGE))
-      .stdout()
-      .stderr()
-      .command(['set-default', 'robocop-secret', '--environment=Staging', '--value=hunter2', '--confirm'])
-      .catch((error) => {
-        expect(error.message).to.not.contain('hunter2')
-        expect(error.message).to.equal(`Failed to change default: ${oldFormatUncheckedRefusal('robocop-secret')}`)
-      })
-      .it('set-default on an old-format secret is refused, never echoing the value (no propose hint for it)')
 
     test
       .add('forbidden', forbidden('flags/update', MESSAGE))

@@ -1,8 +1,6 @@
 /**
  * Final fix round of the PR 3b validation (bead qfg-mol-hle): U+FFFD from
- * every value source (D1), Ctrl-C at a prompt (D2), the old-format refusal
- * when secrets/ cannot be checked (D3), its wording (D4, D5), and the nits
- * of D6. Runs the built command (dist) against the fake server of
+ * every value source (D1), Ctrl-C at a prompt (D2), and the nits of D6. Runs the built command (dist) against the fake server of
  * secret-write-fixtures.ts and a real file:// workspace repo.
  */
 import {expect, test} from '@oclif/test'
@@ -10,10 +8,7 @@ import {execFileSync} from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import {fileURLToPath} from 'node:url'
 
-import SetDefault from '../../src/commands/set-default.js'
-import {oldFormatRefusal} from '../../src/secrets/secret-write-flow.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import {
@@ -21,7 +16,6 @@ import {
   TWO_KEYSETS,
   allRequestText,
   fakeTty,
-  oldFormatConfig,
   pushes,
   removeWorkspaces,
   resetState,
@@ -262,86 +256,6 @@ describe('secret write commands: final fix round (qfg-mol-hle PR 3b)', function 
         expect(pushes()).to.have.length(1)
         expect(stdinPaused).to.equal(true)
       })
-  })
-
-  describe('D3, D4, D6: the old-format refusal', () => {
-    const twinWithFailingSnapshot = () => {
-      listedSecret({'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password'))})
-      state.listed = [{key: 'db.password', type: 'config', valueType: 'string'}]
-      state.documents = {'db.password': oldFormatConfig('db.password')}
-      state.tokenStatus = 500
-    }
-
-    test
-      .do(twinWithFailingSnapshot)
-      .stdout()
-      .stderr()
-      .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`, '--confirm'])
-      .catch((error) => {
-        expect(error.message).to.equal(
-          'Failed to change default: db.password holds old-format encrypted values in configs/ (secrets/ could not be checked: qfg could not read the workspace repo), so this qfg cannot tell whether a secrets/ copy exists; nothing was written. Fix access to the workspace repo and run the command again.',
-        )
-        expect(error.message).to.not.include('0.13.0')
-      })
-      .it('D3: when secrets/ cannot be checked it says so and does not suggest an old qfg')
-
-    it("qfg-8seuf D2/.21: the shared text points at qfg 0.14's qfg secret migrate, not a later release", () => {
-      const text = oldFormatRefusal('db.password')
-      expect(text).to.equal(
-        'db.password holds old-format encrypted values, which this version of qfg cannot change. ' +
-          'Move them to secrets/ with qfg 0.14 (later versions no longer have the command): `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` ' +
-          '(one --map per old key; without --apply it only shows the plan), ' +
-          'then run qfg set-default db.password again.',
-      )
-      // A bare `qfg secret migrate` is refused: --map is required (validator, cli#127).
-      expect(text).to.not.match(/`qfg secret migrate`/)
-      expect(text).to.not.include('later release')
-      expect(text).to.not.include('0.13.0')
-      expect(text).to.not.include('npx')
-    })
-
-    for (const withSecret of [false, true]) {
-      test
-        .do(() => {
-          listedSecret()
-          workspace({
-            'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password')),
-            'quonfig.json': TWO_KEYSETS,
-          })
-          state.listed = [{key: 'db.password', type: 'config', valueType: 'string'}]
-          state.documents = {'db.password': oldFormatConfig('db.password')}
-        })
-        .stdout()
-        .stderr()
-        .command([
-          'set-default',
-          'db.password',
-          '--environment=production',
-          `--value=${PLAINTEXT}`,
-          '--confirm',
-          ...(withSecret ? ['--secret'] : []),
-        ])
-        .catch((error) =>
-          expect(error.message).to.equal(`Failed to change default: ${oldFormatRefusal('db.password')}`),
-        )
-        .it(`D6: the same "Failed to change default:" prefix ${withSecret ? 'with' : 'without'} --secret`)
-    }
-
-    it('D5: the set-default help and the README say what the refusal says', () => {
-      expect(SetDefault.description).to.not.include('(coming)')
-      expect(SetDefault.description).to.include('qfg secret migrate')
-      // qfg-8seuf.21: migrate was removed after 0.14; the text names 0.14.
-      expect(SetDefault.description).to.not.include('later release')
-      expect(SetDefault.description).to.not.include('0.13.0')
-      expect(SetDefault.description.replaceAll('\n', ' ')).to.include(
-        'move it to secrets/ with qfg 0.14 (later versions no longer have the command): `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` (one --map per old key; without --apply it only shows the plan), then use set-default.',
-      )
-      const readme = fs.readFileSync(
-        path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'),
-        'utf8',
-      )
-      expect(readme).to.not.include('migrate (coming)')
-    })
   })
 
   describe('D6 nits', () => {

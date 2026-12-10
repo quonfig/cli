@@ -14,7 +14,7 @@ const FINGERPRINT_PREFIX = '*****'
 export const LAST4_MIN_LENGTH = 12
 
 export type RedactedSummary = {
-  /** true for `decryptWith` and qf1 values, false for confidential-only values */
+  /** true for qf1 values, false for confidential-only values */
   encrypted: boolean
   /** qf1 only: why this machine could not read the value (class and the plan 3.6 text). */
   error?: {code: string; message: string}
@@ -124,7 +124,7 @@ const isStructurallyQf1 = (value: unknown): boolean => {
 /**
  * Deep-copy a stored config document, replacing the plaintext of every
  * confidential-but-UNencrypted rule value with its redacted display. Encrypted
- * values (`decryptWith`) are ciphertext and are left as they are.
+ * (qf1) values are ciphertext and are left as they are.
  */
 export const scrubConfidentialValues = <T>(doc: T): T => {
   const walk = (node: Json): Json => {
@@ -135,17 +135,11 @@ export const scrubConfidentialValues = <T>(doc: T): T => {
     const out: Record<string, Json> = {}
     for (const [k, v] of Object.entries(record)) out[k] = walk(v)
 
-    // A qf1 value is ciphertext, like a decryptWith value: left as it is.
+    // A qf1 value is ciphertext: left as it is.
     // Only one that parses as qf1 (keyless, structure only) counts: a
     // plaintext that merely starts `qf1:` is hashed like any other.
     const qf1 = isStructurallyQf1(record.value)
-    if (
-      record.confidential === true &&
-      !record.decryptWith &&
-      !qf1 &&
-      record.value !== undefined &&
-      record.value !== null
-    ) {
+    if (record.confidential === true && !qf1 && record.value !== undefined && record.value !== null) {
       const plaintext = typeof record.value === 'string' ? record.value : JSON.stringify(record.value)
       out.value = redactedDisplay(redactedSummary({plaintext}))
     }

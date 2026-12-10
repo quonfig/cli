@@ -8,12 +8,11 @@
  *
  * What this module reads from the environment: only `env[<name>]` for each
  * keyset `quonfig.json` declares with a valid name (spec 2), parsed to
- * fingerprints by `keysetFingerprints`. The report holds fingerprints and an
+ * fingerprints by `keysetEnvSummary`. The report holds fingerprints and an
  * entry position, never any part of the variable's value, a private key or
  * a plaintext.
  */
-import {decryptWithSites} from '../verify/validate.js'
-import {type EnvLookup, Qf1Error, isQf1String, keysetFingerprints, parseQf1, shownKeysetName} from './qf1.js'
+import {type EnvLookup, Qf1Error, isQf1String, keysetEnvSummary, parseQf1, shownKeysetName} from './qf1.js'
 import {readWorkspaceKeysets} from './workspace-keysets.js'
 
 /** Where a value sits: its file, its key, the scope (`default` or an environment id) and the rule index. */
@@ -30,7 +29,11 @@ export type KeyStatus = {
 }
 
 /** What this machine's env var for a keyset holds: fingerprints, or why there are none. Never its content. */
-export type LocalState = {entry?: number; state: 'unparseable'} | {held: string[]; state: 'holds'} | {state: 'unset'}
+export type LocalState =
+  | {entry?: number; state: 'unparseable'}
+  /** `skipped`: future-version entries (qf2, ...) the env var also holds, ignored by this qfg (spec 6.2). */
+  | {held: string[]; skipped?: Array<{entry: number; version: string}>; state: 'holds'}
+  | {state: 'unset'}
 
 export type KeysetStatus = {
   /** Keys the env var holds that `publicKeys` does not list. */
@@ -66,8 +69,6 @@ export type InvalidValue = {file: string; problem: string; rule: number; scope: 
 export type SecretStatusReport = {
   invalidValues: InvalidValue[]
   keysets: KeysetStatus[]
-  /** Old-format values (non-empty `decryptWith`) still in `configs/`, and how many configs hold them. */
-  oldFormat: {configs: number; values: number}
   /** What the push hook would report about `quonfig.json` `secrets`, and unreadable `secrets/` documents. */
   problems: string[]
   /** Every rule value in `secrets/`, valid or not. */
@@ -108,7 +109,8 @@ function ruleValues(doc: Record<string, unknown>): Array<{rule: number; scope: s
 
 function localState(name: string, env: EnvLookup): LocalState {
   try {
-    return {held: keysetFingerprints(name, env[name]), state: 'holds'}
+    const {held, skipped} = keysetEnvSummary(name, env[name])
+    return skipped.length > 0 ? {held, skipped, state: 'holds'} : {held, state: 'holds'}
   } catch (error) {
     if (!(error instanceof Qf1Error)) throw error
     if (error.code === 'keyset_missing') return {state: 'unset'}
@@ -124,29 +126,19 @@ export function secretStatus(input: SecretStatusInput, env: EnvLookup): SecretSt
   /** keyset -> fingerprint -> locations, in the order values are met. */
   const found = new Map<string, Map<string, ValueLocation[]>>()
   let totalValues = 0
-  let oldValues = 0
-  let oldConfigs = 0
 
   for (const [file, text] of input.documents) {
-    const inSecrets = file.startsWith('secrets/')
-    if (!inSecrets && !file.startsWith('configs/')) continue
+    if (!file.startsWith('secrets/')) continue
     let doc: unknown
     try {
       doc = JSON.parse(text)
     } catch {
-      if (inSecrets) problems.push(`${file} is not valid JSON`)
+      problems.push(`${file} is not valid JSON`)
       continue
     }
 
     if (!isPlainObject(doc)) {
-      if (inSecrets) problems.push(`${file} is not a JSON object`)
-      continue
-    }
-
-    if (!inSecrets) {
-      const sites = decryptWithSites(doc).filter((s) => s.decryptWith.length > 0)
-      oldValues += sites.length
-      if (sites.length > 0) oldConfigs++
+      problems.push(`${file} is not a JSON object`)
       continue
     }
 
@@ -227,7 +219,6 @@ export function secretStatus(input: SecretStatusInput, env: EnvLookup): SecretSt
   return {
     invalidValues,
     keysets,
-    oldFormat: {configs: oldConfigs, values: oldValues},
     problems,
     totalValues,
     undeclared,
@@ -257,48 +248,23 @@ function localLine(ks: KeysetStatus, all: KeysetStatus[]): string {
         declared.length === 0
           ? `  ${name} on this machine holds none of these keys`
           : `  ${name} on this machine holds ${declared.join(', ')}`
-      if (ks.heldUndeclared.length === 0) return head
+      // Spec 6.2: future-version entries (qf2, ...) are ignored by this qfg; say so, by position only.
+      const future = (ks.local.skipped ?? []).map(
+        (s) => `; entry ${s.entry} is a future-version key (${s.version}), ignored`,
+      )
+      if (ks.heldUndeclared.length === 0) return head + future.join('')
       // A key this keyset does not list may still be listed under another one; say which.
       const shown = ks.heldUndeclared.map((fp) => {
         const owner = all.find((other) => other !== ks && other.keys.some((k) => k.fingerprint === fp))
         return owner === undefined ? fp : `${fp} (a key of ${shownKeysetName(owner.name)})`
       })
-      return `${head}; also ${shown.join(', ')}, ${ks.heldUndeclared.length === 1 ? 'not a key' : 'not keys'} of ${name}`
+      return `${head}; also ${shown.join(', ')}, ${ks.heldUndeclared.length === 1 ? 'not a key' : 'not keys'} of ${name}${future.join('')}`
     }
   }
-}
-
-/**
- * True when configs/ holds old-format (decryptWith) values and every config
- * holding them already has its secrets/ copy, as after qfg 0.14's `qfg secret
- * migrate --apply`. Only picks the status hint; it is not part of the report.
- */
-export function oldFormatAllCopied(documents: ReadonlyMap<string, string>): boolean {
-  let any = false
-  for (const [file, text] of documents) {
-    if (!file.startsWith('configs/')) continue
-    let doc: unknown
-    try {
-      doc = JSON.parse(text)
-    } catch {
-      continue
-    }
-
-    if (!isPlainObject(doc) || !decryptWithSites(doc).some((s) => s.decryptWith.length > 0)) continue
-    any = true
-    if (!documents.has(`secrets/${file.slice('configs/'.length)}`)) return false
-  }
-
-  return any
-}
-
-export type FormatSecretStatusOptions = {
-  /** `oldFormatAllCopied` of the same documents: the old-format hint is the cleanup, not migrate. */
-  oldFormatCopied?: boolean
 }
 
 /** The human text of a status report. Names, fingerprints, counts and locations only. */
-export function formatSecretStatus(report: SecretStatusReport, options: FormatSecretStatusOptions = {}): string {
+export function formatSecretStatus(report: SecretStatusReport): string {
   const blocks: string[] = []
   if (report.keysets.length === 0) {
     blocks.push('No keysets in quonfig.json. Create one with: qfg secret create-keyset QUONFIG_KEYSET')
@@ -362,15 +328,6 @@ export function formatSecretStatus(report: SecretStatusReport, options: FormatSe
 
   if (report.problems.length > 0) {
     blocks.push(['Problems:', ...report.problems.map((p) => `  ${p}`)].join('\n'))
-  }
-
-  if (report.oldFormat.values > 0) {
-    const next = options.oldFormatCopied
-      ? 'Each has its secrets/ copy; once every service reads secrets/, `qfg secret migrate --cleanup` (qfg 0.14) deletes the configs/ copies.'
-      : '`qfg secret migrate` (qfg 0.14) copies them to secrets/.'
-    blocks.push(
-      `Old-format values (decryptWith) still in configs/: ${report.oldFormat.values} in ${plural(report.oldFormat.configs, 'config')}. ${next}`,
-    )
   }
 
   return blocks.join('\n\n')

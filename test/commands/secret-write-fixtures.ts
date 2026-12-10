@@ -216,34 +216,6 @@ export function storedSecret(key: string, options: {defaultTargeting?: boolean} 
   return serializeSecretDocument(doc)
 }
 
-/** A configs/ document holding an old-format (decryptWith) value. */
-export function oldFormatConfig(key: string): Record<string, unknown> {
-  return {
-    access: 'standard',
-    commitSha: 'a'.repeat(40),
-    default: {
-      rules: [
-        {
-          criteria: [{operator: 'ALWAYS_TRUE'}],
-          value: {
-            confidential: true,
-            decryptWith: 'quonfig.secrets.encryption.key',
-            type: 'string',
-            value: 'aaaa--bbbbbbbbbbbbbbbbbbbbbbbb--cccccccccccccccccccccccccccccccc',
-          },
-        },
-      ],
-    },
-    environments: [],
-    key,
-    sendToClientSdk: false,
-    tags: [],
-    type: 'config',
-    valueType: 'string',
-    variants: [],
-  }
-}
-
 /** Every recorded request, as text, for leak checks. */
 export const allRequestText = (): string => JSON.stringify(state.requests)
 

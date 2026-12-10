@@ -6,7 +6,6 @@
  * to that contract. api-delivery's GET /api/v2/configs is faked for
  * `qfg run` with an SDK key. Keys are minted at run time.
  */
-import {encryption} from '@quonfig/node'
 import {HttpResponse, http} from 'msw'
 import {setupServer} from 'msw/node'
 
@@ -21,11 +20,6 @@ export const otherKey = testKey()
 export const PLAINTEXT = 'FAKE_READ_SECRET_value_4321'
 export const SECRET = encrypt({keyset: KEYSET, plaintext: PLAINTEXT, recipient: key.publicEntry})
 
-/** The old format, for a not-yet-migrated key (spec 13.6 item 6). */
-export const OLD_KEY_HEX = 'c4'.repeat(32)
-export const OLD_PLAINTEXT = 'FAKE_OLD_FORMAT_value_1234'
-export const OLD_CIPHERTEXT = encryption.encrypt(OLD_PLAINTEXT, OLD_KEY_HEX)
-
 const meta = (type: string, id: string) => ({
   conditionalValueIndex: 0,
   configRowIndex: 0,
@@ -36,26 +30,6 @@ const meta = (type: string, id: string) => ({
 
 /** What the CLI receives for each key, as the spec 13.6 server returns it. */
 export const rows = {
-  oldFormat: {
-    confidential: true,
-    dependencies: [
-      {
-        config: {
-          dependencies: [{dependencyType: 'providedBy', source: 'QFG_TEST_OLD_KEY'}],
-          key: 'old.encryption.key',
-          metadata: meta('config', '91'),
-          type: 'provided',
-          value: {lookup: 'QFG_TEST_OLD_KEY', source: 'ENV_VAR'},
-        },
-        dependencyType: 'decryptWith',
-        source: 'old.encryption.key',
-      },
-    ],
-    key: 'old.secret',
-    metadata: meta('config', '90'),
-    type: 'string',
-    value: OLD_CIPHERTEXT,
-  },
   /** A qf1 value whose row does not say `secret` (fail closed, plan 3.5). */
   prefixOnly: {key: 'prefix.only', metadata: meta('config', '81'), type: 'string', value: SECRET},
   secret: {confidential: true, key: 'db.password', metadata: meta('secret', '80'), type: 'string', value: SECRET},

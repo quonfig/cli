@@ -80,17 +80,7 @@ const configsCreateHandler = http.post(`${getApiBase()}/api/v1/configs/create`, 
     return HttpResponse.json({json: conflictResponse}, {status: 409})
   }
 
-  // Validate encrypted values have correct structure
   const defaultValue = input?.config?.defaultValue
-  if (defaultValue?.confidential && defaultValue?.decryptWith) {
-    // Encrypted values must have type and value fields
-    if (!defaultValue.type) {
-      return HttpResponse.json({json: {error: 'Encrypted values must have a type field'}}, {status: 400})
-    }
-    if (defaultValue.value === undefined) {
-      return HttpResponse.json({json: {error: 'Encrypted values must have a value field'}}, {status: 400})
-    }
-  }
 
   return HttpResponse.json({
     json: buildConfigDetail(key, input?.config?.valueType ?? 'string', defaultValue ?? {type: 'string', value: ''}),

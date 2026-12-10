@@ -1,6 +1,5 @@
 import {expect, test} from '@oclif/test'
 
-import {oldFormatUncheckedRefusal} from '../../src/secrets/secret-write-flow.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {configsUpdateCapture, server} from '../responses/set-default.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
@@ -33,18 +32,6 @@ describe('set-default', () => {
     afterEach(() => {
       delete process.env.QFG38_FAKE_SRC
     })
-
-    test
-      .stdout()
-      .stderr()
-      .command(['set-default', 'robocop-secret', '--environment=Staging', '--confirm', `--value=${PLAINTEXT}`])
-      .catch((error) => {
-        expect(error.message).to.equal(`Failed to change default: ${oldFormatUncheckedRefusal('robocop-secret')}`)
-        expect(error.message).to.not.contain(PLAINTEXT)
-      })
-      .it(
-        'an old-format (decryptWith) key is refused with the migrate pointer, without echoing the value (qfg-mol-hle)',
-      )
 
     test
       .stdout()
@@ -678,16 +665,5 @@ describe('set-default', () => {
         expect(lastRuleValue('Staging').confidential).to.equal(undefined)
         expect(ctx.stdout).to.contain('`now-public`')
       })
-
-    test
-      .stdout()
-      .stderr()
-      .command(['set-default', 'env-only.secret', '--environment=Staging', '--value=FAKE_ENV_ONLY_9', '--confirm'])
-      .catch((error) => {
-        expect(error.message).to.contain('env-only.secret holds old-format encrypted values')
-        expect(error.message).to.not.contain('FAKE_ENV_ONLY_9')
-        expect(configsUpdateCapture.body, 'the old encrypted write path is gone').to.equal(null)
-      })
-      .it('detects old-format encryption in environment rules, not only the default, and refuses it (qfg-mol-hle)')
   })
 })

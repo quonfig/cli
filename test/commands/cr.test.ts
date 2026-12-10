@@ -171,10 +171,10 @@ describe('qfg cr (qfg-5bjew.17)', () => {
       })
 
     // qfg-5bjew.48: ciphertext is masked in human output and in --json.
-    const CR_CIPHER = 'fake-ciphertext--not-a-real-iv--not-a-real-tag'
+    const CR_CIPHER = 'qf1:QUONFIG_KEYSET:0a1b2c3d:fake-ciphertext-not-a-real-payload'
     const secretFile = (cipher: string) =>
       JSON.stringify(
-        {key: 'cr41.secret', default: {rules: [{value: {type: 'string', value: cipher, decryptWith: 'cr41.key'}}]}},
+        {key: 'cr41.secret', default: {rules: [{value: {type: 'string', value: cipher, confidential: true}}]}},
         null,
         2,
       ) + '\n'

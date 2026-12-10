@@ -4,6 +4,7 @@ import {Command, Errors, Flags} from '@oclif/core'
 import {Client} from '@quonfig/node'
 import type {ProjectEnvId} from '@quonfig/node'
 import {JsonObj, Result} from './result.js'
+import {setKeysetWarningSink} from './secrets/qf1.js'
 import rawGetClient, {unwrapRequest} from './util/get-client.js'
 import {findLocalOnlyWorkspace, localOnlyWorkspaceError} from './util/local-workspace-guard.js'
 import {scrubForLog} from './util/redact.js'
@@ -72,6 +73,9 @@ function errorMessage(error: unknown): string {
   if (typeof record.error === 'string') return record.error
   return JSON.stringify(error)
 }
+
+/** Keyset warnings already printed in this run: a command that decrypts many values parses one env var many times. */
+const keysetWarningsShown = new Set<string>()
 
 export abstract class BaseCommand extends Command {
   static baseFlags = {
@@ -178,6 +182,15 @@ export abstract class BaseCommand extends Command {
     const {flags} = await this.parse()
 
     this.isVerbose = flags.verbose
+
+    // Spec 6.2 step 4: a skipped future-version keyset entry (qf2-priv-...) is
+    // reported once on stderr, never on stdout (so --json stays clean).
+    setKeysetWarningSink((message) => {
+      if (keysetWarningsShown.has(message)) return
+      keysetWarningsShown.add(message)
+      // Not logToStderr: oclif silences that under --json, and this warning must show either way.
+      process.stderr.write(`${message}\n`)
+    })
   }
 
   /**

@@ -43,7 +43,7 @@ import {
 } from '../../src/secrets/qf1.js'
 
 /** SHA-256 of project/plans/secrets-qf1/vectors.json as approved (Gate A, 2026-11-24, project 7449be4). */
-const APPROVED_VECTORS_SHA256 = 'dd4ce106ca43f025c34de41bec765b144f13131375da499621c1098d5f22de5f'
+const APPROVED_VECTORS_SHA256 = 'a0e8bbaf8f2f990ab2811c34353737457759e039f26336d8e7e2d69a95e9e5c6'
 
 type Env = Record<string, string>
 type Positive = {
@@ -434,7 +434,7 @@ describe('qf1 vectors (spec section 14, qfg-mol-hle)', () => {
       mustReject: expected.mustReject,
       writerCases: vectors.writerCases.length,
       keyEntryCases: vectors.keyEntryCases.length,
-    }).to.deep.equal({positive: 9, decryptOnly: 1, negative: 58, mustReject: 34, writerCases: 4, keyEntryCases: 30})
+    }).to.deep.equal({positive: 9, decryptOnly: 4, negative: 66, mustReject: 41, writerCases: 4, keyEntryCases: 39})
     // Under --grep / --fgrep only some tests run, so the per-test counts are partial.
     const filtered = process.argv.some((a) => /^(-g|-f|--grep|--fgrep)(=|$)/.test(a))
     if (!filtered) expect(generated).to.deep.equal(expected)

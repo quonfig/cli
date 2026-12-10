@@ -1,5 +1,5 @@
 // TEST-ONLY COPY, NON-NORMATIVE. Vendored from the Quonfig project repo,
-// plans/secrets-qf1/reference.mjs at commit 7449be4 (bead qfg-8seuf.2), for the cli's
+// plans/secrets-qf1/reference.mjs at commit c4db790 (bead qfg-0wbpl.1; first vendored at 7449be4, qfg-8seuf.2), for the cli's
 // qf1 known-answer tests (bead qfg-mol-hle). The normative text is the spec,
 // project/plans/secrets-qf1-spec.md. Not compiled (tsc includes src/ only) and
 // not published (package.json "files" is /bin, /dist, /oclif.manifest.json).
@@ -195,9 +195,16 @@ export function formatPublicKeyEntry(publicKey) {
   return PUBLIC_KEY_PREFIX + b64urlEncode(publicKey)
 }
 
-// Parse a keyset env var value into Map<fingerprint, {privateKey, publicKey}>.
-// spec section 6.2.
-export function parseKeysetEnvValue(keysetName, value) {
+// A private key entry of a later format version (qf2 and up): skipped, not
+// parsed, not an error (spec 6.2 step 4). Full-string match after the trim.
+export const FUTURE_PRIVATE_ENTRY_RE = /^qf([2-9]|[1-9][0-9]+)-priv-[A-Za-z0-9_-]+$/
+
+// Parse a keyset env var value (spec section 6.2). Returns
+// {held: Map<fingerprint, {privateKey, publicKey}>, skipped: [{position, version}]}:
+// `skipped` lists the future-version entries, by 1-based position among the
+// non-empty pieces and version prefix (`qf2`), the only facts the one warning
+// per parse may name.
+export function parseKeysetEnvValueDetailed(keysetName, value) {
   if (value === undefined || value === null) fail(ErrorCode.KEYSET_MISSING, `this runtime has no ${keysetName}`)
   const entries = String(value)
     .split(',')
@@ -205,7 +212,13 @@ export function parseKeysetEnvValue(keysetName, value) {
     .filter((e) => e.length > 0)
   if (entries.length === 0) fail(ErrorCode.KEYSET_MISSING, `${keysetName} is set but holds no keys`)
   const held = new Map()
+  const skipped = []
   entries.forEach((entry, i) => {
+    const future = FUTURE_PRIVATE_ENTRY_RE.exec(entry)
+    if (future) {
+      skipped.push({position: i + 1, version: `qf${future[1]}`})
+      return
+    }
     let privateKey
     try {
       privateKey = parsePrivateKeyEntry(entry)
@@ -221,7 +234,21 @@ export function parseKeysetEnvValue(keysetName, value) {
     }
     held.set(fp, {privateKey, publicKey})
   })
-  return held
+  return {held, skipped}
+}
+
+// The warning text for skipped entries (spec 6.2 step 4, 9.2): keyset,
+// positions and version prefixes only, never an entry's body. null when
+// nothing was skipped.
+export function skippedEntriesWarning(keysetName, skipped) {
+  if (skipped.length === 0) return null
+  const list = skipped.map((s) => `entry ${s.position} (${s.version})`).join(', ')
+  return `qf1: ${keysetName} ${list} is a later key format; skipped`
+}
+
+// Map<fingerprint, {privateKey, publicKey}>; future-version entries skipped.
+export function parseKeysetEnvValue(keysetName, value) {
+  return parseKeysetEnvValueDetailed(keysetName, value).held
 }
 
 // ---- Ciphertext string (spec section 3) ----

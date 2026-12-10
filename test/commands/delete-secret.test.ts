@@ -265,26 +265,6 @@ describe('delete a secret (qfg-mol-hle PR 5, M2)', () => {
       expect(pushes()).to.have.length(1)
     })
 
-  test
-    .stdout()
-    .stderr()
-    .do(() =>
-      workspace({
-        'configs/db.password.json': configDoc(KEY),
-        'quonfig.json': MANIFEST,
-        [SECRET_FILE]: storedSecret(KEY),
-      }),
-    )
-    .command(['delete', KEY, '--yes'])
-    .it('a transition twin in configs/ is left alone, and says so', (ctx) => {
-      expect(pushes()).to.have.length(1)
-      expect(pushes()[0].files.map((f: {path: string}) => f.path)).to.deep.equal([SECRET_FILE])
-      // L1 (#122 validation): the key is still live as an old-format config.
-      expect(ctx.stderr).to.contain(
-        `Note: ${KEY} still exists in configs/${KEY}.json (old format), so the key is still live, and new SDKs will now fail to read it. Run \`qfg delete ${KEY}\` again to remove it.`,
-      )
-    })
-
   // M10 (#122 validation): the snapshot is removed after a delete, on success and on failure.
   const snapshotDirs = () =>
     fs
@@ -345,8 +325,7 @@ describe('delete a secret (qfg-mol-hle PR 5, M2)', () => {
       expect(pushes()).to.deep.equal([])
     })
 
-  // The twin note's advice: once secrets/<key>.json is gone the server lists
-  // the key as a config, so the second run deletes configs/<key>.json.
+  // A key the server lists as a config is deleted through configs/delete.
   test
     .stdout()
     .stderr()
@@ -355,7 +334,7 @@ describe('delete a secret (qfg-mol-hle PR 5, M2)', () => {
       workspace({'configs/db.password.json': configDoc(KEY), 'quonfig.json': MANIFEST})
     })
     .command(['delete', KEY, '--yes'])
-    .it('running qfg delete again removes the configs/ twin through configs/delete', (ctx) => {
+    .it('a key listed as a config is deleted through configs/delete', (ctx) => {
       expect(urls()).to.include('/api/v1/configs/delete')
       expect(pushes()).to.deep.equal([])
       const body = state.requests.find((r) => r.url.endsWith('/api/v1/configs/delete'))?.body.json

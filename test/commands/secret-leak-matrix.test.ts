@@ -28,9 +28,7 @@ import * as qf1Reads from './secret-read-fixtures.js'
  */
 
 // Fake 64-hex keys, built at runtime so secret scanners don't flag test data.
-// get's fixture ciphertext was encrypted with the '0123456789abcdef' key.
 const ENCRYPTION_KEY = 'c8'.repeat(32)
-const GET_ENCRYPTION_KEY = '0123456789abcdef'.repeat(4)
 
 const MODES: Array<{label: string; flags: string[]}> = [
   {flags: [], label: 'text'},
@@ -42,8 +40,7 @@ type Row = {
   argv: string[]
   /**
    * qf1 ciphertext: never in text or --json output. --verbose request logs
-   * keep ciphertext as they do for decryptWith values (plan R14): it is not
-   * the secret.
+   * keep ciphertext (plan R14): it is not the secret.
    */
   ciphertext?: string
   /** The command must fail (a refusal, or `qfg run`'s child-exit marker under NODE_ENV=test); its error message is checked too. */
@@ -178,17 +175,6 @@ const QF1_ROWS: Row[] = [
     setup: listedSecret(),
   },
   {
-    argv: ['set-default', 'db.password', '--environment=production', `--value=${q(13)}`, '--confirm'],
-    fails: true,
-    label: 'set-default refused: old-format config',
-    sentinels: [q(13)],
-    setup() {
-      ws({'configs/db.password.json': JSON.stringify(qf1Writes.oldFormatConfig('db.password'))})()
-      qf1Writes.state.listed = [{key: 'db.password', type: 'config', valueType: 'string'}]
-      qf1Writes.state.documents = {'db.password': qf1Writes.oldFormatConfig('db.password')}
-    },
-  },
-  {
     argv: ['set-default', 'db.password', '--environment=production', '--secret', `--value=${q(14)}`, '--confirm'],
     fails: true,
     label: 'set-default --secret refused: plain config',
@@ -226,13 +212,6 @@ const QF1_ROWS: Row[] = [
     label: 'delete a secret',
     sentinels: [STORED_PLAINTEXT],
     setup: listedStored(),
-  },
-  {
-    argv: ['delete', 'db.password', '--yes'],
-    ciphertext: STORED_CIPHERTEXT,
-    label: 'delete a secret with a configs/ twin',
-    sentinels: [STORED_PLAINTEXT],
-    setup: listedStored({'configs/db.password.json': JSON.stringify(qf1Writes.oldFormatConfig('db.password'))}),
   },
   {
     argv: ['delete', 'db.password', '--propose'],
@@ -377,25 +356,6 @@ const GROUPS: Array<{
         sentinels: ['FAKE_MATRIX_SD_SECRET_03'],
       },
       {
-        argv: ['set-default', 'robocop-secret', '--environment=Staging', '--value=FAKE_MATRIX_SD_AUTO_04', '--confirm'],
-        // Old format (decryptWith): refused with the migrate pointer (Q6).
-        fails: true,
-        label: 'set-default on an old-format encrypted key (auto-detected)',
-        sentinels: ['FAKE_MATRIX_SD_AUTO_04'],
-      },
-      {
-        argv: [
-          'set-default',
-          'env-only.secret',
-          '--environment=Staging',
-          '--value=FAKE_MATRIX_SD_ENVONLY_05',
-          '--confirm',
-        ],
-        fails: true,
-        label: 'set-default on a key with old-format values only per-environment (auto-detected)',
-        sentinels: ['FAKE_MATRIX_SD_ENVONLY_05'],
-      },
-      {
         argv: [
           'set-default',
           'confidential.plain',
@@ -422,16 +382,9 @@ const GROUPS: Array<{
     server: setDefaultServer,
   },
   {
-    env: {TEST_CLI_ENCRYPTION_KEY: GET_ENCRYPTION_KEY},
+    env: {},
     name: 'get',
     rows: [
-      {
-        // qfg-8seuf.21: an old-format value is refused, never decrypted.
-        argv: ['get', 'encrypted.config', '--environment=[default]'],
-        fails: true,
-        label: 'get on an old-format secret (refused)',
-        sentinels: ['test-secret'],
-      },
       {
         argv: ['get', 'confidential.plain', '--environment=[default]'],
         label: 'get on a confidential value',

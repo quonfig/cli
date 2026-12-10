@@ -25,27 +25,7 @@ import {readWorkspaceKeysets} from './workspace-keysets.js'
 import type {WorkspaceSnapshot} from './workspace-snapshot.js'
 import {type SecretCommitMessage, type WorkspaceFileChange, secretCommitMessage} from './write-secret.js'
 
-/**
- * Why a key holding old-format values cannot be changed, and what to do
- * instead: `qfg secret migrate` (qfg 0.14; later versions no longer have it)
- * writes its secrets/ copy, which set-default then changes (qfg-8seuf D2).
- */
-export const oldFormatRefusal = (key: string): string =>
-  `${key} holds old-format encrypted values, which this version of qfg cannot change. ` +
-  'Move them to secrets/ with qfg 0.14 (later versions no longer have the command): `qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME` ' +
-  '(one --map per old key; without --apply it only shows the plan), ' +
-  `then run qfg set-default ${key} again.`
-
-/**
- * The old-format refusal when the snapshot could not be read: a secrets/
- * copy may exist, in which case an old qfg would only change the configs/
- * copy current SDKs ignore, so no old qfg is suggested (validator D3).
- */
-export const oldFormatUncheckedRefusal = (key: string): string =>
-  `${key} holds old-format encrypted values in configs/ (secrets/ could not be checked: qfg could not read the workspace repo), ` +
-  'so this qfg cannot tell whether a secrets/ copy exists; nothing was written. Fix access to the workspace repo and run the command again.'
-
-export type SecretRefusalCode = 'exists' | 'is_config' | 'keysets_invalid' | 'not_found' | 'old_format' | 'other_family'
+export type SecretRefusalCode = 'exists' | 'is_config' | 'keysets_invalid' | 'not_found' | 'other_family'
 
 /** A write the commands refuse, with the exact text to show. Never carries a value. */
 export class SecretRefusal extends Error {
@@ -74,8 +54,6 @@ export type SecretWritePlan = {
   /** `default` or the environment id. */
   scope: string
   seeded: boolean
-  /** `configs/<key>.json` when an old-format copy of the key still exists there (plan Q9). */
-  twin?: string
 }
 
 type SnapshotView = Pick<WorkspaceSnapshot, 'findKey' | 'hasSecrets' | 'readFile'>
@@ -111,22 +89,6 @@ function workspaceEnvironments(snapshot: SnapshotView): string[] | undefined {
   } catch {
     return undefined
   }
-}
-
-/** True when any rule value of a stored config document carries `decryptWith` (the old format). */
-function hasOldFormatValue(text: string): boolean {
-  let doc: {default?: {rules?: Array<{value?: unknown}>}; environments?: Array<{rules?: Array<{value?: unknown}>}>}
-  try {
-    doc = JSON.parse(text)
-  } catch {
-    return false
-  }
-
-  const rules = [...(doc?.default?.rules ?? []), ...(doc?.environments ?? []).flatMap((e) => e?.rules ?? [])]
-  return rules.some((r) => {
-    const v = r?.value as {decryptWith?: unknown} | undefined
-    return typeof v?.decryptWith === 'string' && v.decryptWith.length > 0
-  })
 }
 
 /** The workspace's keysets; refuses a quonfig.json the push hook would reject (unparseable, duplicates, unknown members). */
@@ -192,13 +154,7 @@ export async function planSecretCreate(input: {access: string} & PlanInput): Pro
 function existingSecretText(snapshot: SnapshotView, key: string): string {
   const text = snapshot.readFile(secretPath(key))
   if (text === undefined) {
-    const configCopy = `configs/${key}.json`
-    const config = snapshot.readFile(configCopy)
-    if (config !== undefined && hasOldFormatValue(config)) {
-      throw new SecretRefusal('old_format', oldFormatRefusal(key))
-    }
-
-    if (config !== undefined) {
+    if (snapshot.readFile(`configs/${key}.json`) !== undefined) {
       throw new SecretRefusal(
         'is_config',
         `${key} is a config; secrets live in secrets/. Create a new key with \`qfg create <new-key> --secret\`.`,
@@ -270,7 +226,6 @@ export async function planSecretUpdate(
 ): Promise<SecretWritePlan> {
   const {envName, key, snapshot} = input
   const path = secretPath(key)
-  const configCopy = `configs/${key}.json`
   const text = existingSecretText(snapshot, key)
   const doc = parseSecretDocument(text, key)
   const scope = envName ?? 'default'
@@ -293,6 +248,5 @@ export async function planSecretUpdate(
     replacedTargeting: result.replacedTargeting,
     scope,
     seeded: result.seeded,
-    twin: snapshot.readFile(configCopy) === undefined ? undefined : configCopy,
   }
 }

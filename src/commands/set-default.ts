@@ -28,15 +28,9 @@ import {
   openCommandSnapshot,
   pushPlan,
   readabilityNote,
-  twinNotice,
 } from '../secrets/secret-command.js'
 import {secretPath} from '../secrets/secret-doc.js'
-import {
-  checkSecretUpdatable,
-  oldFormatRefusal,
-  oldFormatUncheckedRefusal,
-  planSecretUpdate,
-} from '../secrets/secret-write-flow.js'
+import {checkSecretUpdatable, planSecretUpdate} from '../secrets/secret-write-flow.js'
 import getConfirmation, {confirmFlag} from '../ui/get-confirmation.js'
 import getEnvironment from '../ui/get-environment.js'
 import getKeyset from '../ui/get-keyset.js'
@@ -69,7 +63,7 @@ import {INVALID_UTF8_INPUT, resolveValueSource, valueSourceFlags} from '../util/
 /** Every stored rule value of a document, default and per-environment. */
 const valuesOf = (doc: ScopedDocument) =>
   [...(doc.default?.rules ?? []), ...(doc.environments ?? []).flatMap((env) => env.rules ?? [])].map(
-    (rule) => rule.value as {confidential?: boolean; decryptWith?: string; type?: string} | undefined,
+    (rule) => rule.value as {confidential?: boolean; type?: string} | undefined,
   )
 
 /** `1 targeting rule`, `2 targeting rules`. */
@@ -117,11 +111,7 @@ make it a string secret holding the JSON and JSON.parse it in your app.
 The CLI never prints a secret's plaintext; it shows the keyset, its key
 fingerprint and a redacted summary like
 [encrypted QUONFIG_KEYSET_PROD/9c1e2f3a *****3fa9c, 51 chars, ends …a1b2]
-Secrets cannot be proposed in a change request yet. A key holding
-old-format encrypted values cannot be changed by this version of qfg:
-move it to secrets/ with qfg 0.14 (later versions no longer have the command):
-\`qfg secret migrate --map OLD_ENV_VAR=QUONFIG_KEYSET_NAME\` (one --map per old
-key; without --apply it only shows the plan), then use set-default.
+Secrets cannot be proposed in a change request yet.
 Rotate a secret without the value entering argv / shell history:
   pbpaste | qfg set-default stripe.api-key --environment production --secret --value-stdin --confirm
   qfg set-default stripe.api-key --environment production --secret --value-from-env STRIPE_API_KEY --confirm
@@ -318,13 +308,6 @@ To target specific organizations or users, write rules on their KEY
     // silently store the new value in the clear.
     const storedValues = valuesOf(currentConfig)
 
-    // An old-format (decryptWith) value is never written again (qfg-mol-hle,
-    // plan Q6). The key may already have a secrets/ copy (the transition
-    // twin), which is what a write updates; otherwise the write is refused.
-    if (storedValues.some((value) => value?.decryptWith)) {
-      return this.setSecret({...secretWrite, mode: 'old-format'})
-    }
-
     if (secret.keyset !== undefined) return this.err('--keyset applies only to secrets')
 
     let proposeContext: ProposeContext | undefined
@@ -347,12 +330,9 @@ To target specific organizations or users, write rules on their KEY
     }
 
     // With --cr <n> the write is based on #n's version of the key, so its
-    // values decide too (validator B1): an old-format value in either copy
-    // refuses the write, and a confidential value in #n keeps it confidential.
+    // values decide too (validator B1): a confidential value in #n keeps it
+    // confidential.
     const baseValues = proposeContext?.inRequest ? valuesOf(currentConfig) : storedValues
-    if (baseValues.some((value) => value?.decryptWith)) {
-      return this.err(`Failed to change default: ${oldFormatRefusal(key)}`, {key})
-    }
 
     let confidential = flags.confidential === true
     if (
@@ -545,8 +525,7 @@ To target specific organizations or users, write rules on their KEY
    *
    * `mode`: `explicit` (--secret, or the server lists the key as a secret);
    * `unlisted` (the server does not list the key: only a secrets/ file makes
-   * it one); `old-format` (the server's copy holds decryptWith values: only a
-   * secrets/ twin can be written).
+   * it one).
    */
   private async setSecret({
     flags,
@@ -571,13 +550,12 @@ To target specific organizations or users, write rules on their KEY
     key: string
     /** --value-stdin read bytes that are not UTF-8 (refused for a secret, S3). */
     invalidUtf8: boolean
-    mode: 'explicit' | 'old-format' | 'unlisted'
+    mode: 'explicit' | 'unlisted'
     proposeOptions: ProposeOptions | undefined
     secret: Secret
     value: string | undefined
   }): Promise<JsonObj | void> {
-    const fallbackText =
-      mode === 'unlisted' ? `Could not find config named ${key}` : `Failed to change default: ${oldFormatRefusal(key)}`
+    const fallbackText = `Could not find config named ${key}`
     const refusal = this.secretFlagRefusal(flags, proposeOptions)
     if (mode === 'explicit' && refusal) return this.err(refusal, {key})
 
@@ -590,9 +568,7 @@ To target specific organizations or users, write rules on their KEY
       if (mode !== 'explicit') {
         this.verboseLog('secrets', `workspace snapshot failed: ${why}`)
         // N3 / D3: say the secrets/ lookup could not run (no token, URL or
-        // detail). For an old-format key a secrets/ copy may exist, so no
-        // old qfg is suggested: it would only change the ignored configs/ copy.
-        if (mode === 'old-format') return this.err(`Failed to change default: ${oldFormatUncheckedRefusal(key)}`, {key})
+        // detail).
         return this.err(`${fallbackText} (secrets/ could not be checked: qfg could not read the workspace repo)`, {key})
       }
 
@@ -677,8 +653,7 @@ To target specific organizations or users, write rules on their KEY
         shownValue = valuePhrase
       }
 
-      // A secret never reaches this point (setSecret writes secrets/); the
-      // old encrypted (decryptWith) write path is gone (qfg-mol-hle).
+      // A secret never reaches this point (setSecret writes secrets/).
       {
         // Parse the value based on type and build value object
         let variantValue: unknown = value
@@ -973,7 +948,6 @@ To target specific organizations or users, write rules on their KEY
           keptTargetingNote(plan.keptTargeting),
         ]
     this.log(`${checkmark} ${sentences.filter(Boolean).join(' ')}`)
-    if (plan.twin) notice(twinNotice(plan.twin))
     const readability = readabilityNote(plan.choice, process.env)
     if (readability) notice(readability)
 

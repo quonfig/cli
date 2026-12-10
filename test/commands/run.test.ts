@@ -46,7 +46,6 @@ describe('run', () => {
     if (savedEnvVar === undefined) delete process.env.QUONFIG_ENVIRONMENT
     else process.env.QUONFIG_ENVIRONMENT = savedEnvVar
     delete process.env.TEST_CLI_PROVIDED_VAR
-    delete process.env.TEST_CLI_ENCRYPTION_KEY
   })
 
   after(() => {

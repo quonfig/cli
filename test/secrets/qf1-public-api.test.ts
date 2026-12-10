@@ -27,6 +27,7 @@ const PUBLIC_EXPORTS = [
   'formatPublicKeyEntry',
   'invalidKeysetNameText',
   'isQf1String',
+  'keysetEnvSummary',
   'keysetFingerprints',
   'mintKeypair',
   'parseKeysetEnv',
@@ -34,6 +35,7 @@ const PUBLIC_EXPORTS = [
   'parsePublicKeyEntry',
   'parseQf1',
   'publicKeyFromPrivate',
+  'setKeysetWarningSink',
   'shownKeysetName',
 ]
 

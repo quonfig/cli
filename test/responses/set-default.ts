@@ -39,15 +39,6 @@ const metadataResponse = {
       description: 'A test int config',
     },
     {
-      key: 'robocop-secret',
-      type: 'config',
-      valueType: 'string',
-      version: 1,
-      id: 1004,
-      name: 'Robocop Secret',
-      description: 'A secret config',
-    },
-    {
       key: 'confidential.plain',
       type: 'config',
       valueType: 'string',
@@ -55,15 +46,6 @@ const metadataResponse = {
       id: 1099,
       name: 'Confidential plain',
       description: 'A confidential (unencrypted) config',
-    },
-    {
-      key: 'env-only.secret',
-      type: 'config',
-      valueType: 'string',
-      version: 1,
-      id: 1100,
-      name: 'Env-only secret',
-      description: 'Encrypted only in Staging (qfg-r3a47)',
     },
     {
       key: 'test.json',
@@ -478,66 +460,11 @@ const getByKeyHandler = http.post(`${getApiBase()}/api/v1/metadata/getByKey`, as
     })
   }
 
-  // qfg-r3a47: the default is plain; only the Staging rules are encrypted.
-  if (key === 'env-only.secret') {
-    return HttpResponse.json({
-      json: {
-        key: 'env-only.secret',
-        type: 'config',
-        valueType: 'string',
-        commitSha: 'abc010',
-        default: {rules: [{criteria: [], value: {type: 'string', value: 'placeholder'}}]},
-        environments: [
-          {
-            id: 'Staging',
-            rules: [
-              {
-                criteria: [],
-                value: {
-                  type: 'string',
-                  value: 'encrypted-value-here',
-                  confidential: true,
-                  decryptWith: 'quonfig.secrets.encryption.key',
-                },
-              },
-            ],
-          },
-        ],
-      },
-    })
-  }
-
-  if (key === 'robocop-secret') {
-    return HttpResponse.json({
-      json: {
-        key: 'robocop-secret',
-        type: 'config',
-        valueType: 'string',
-        commitSha: 'abc005',
-        environments: [],
-        default: {
-          rules: [
-            {
-              criteria: [],
-              value: {
-                type: 'string',
-                value: 'encrypted-value-here',
-                confidential: true,
-                decryptWith: 'quonfig.secrets.encryption.key',
-              },
-            },
-          ],
-        },
-      },
-    })
-  }
-
   return HttpResponse.json({json: {error: 'Not found'}}, {status: 404})
 })
 
 // Capture the most recent body posted to /api/v1/configs/update so tests can
-// assert on the exact payload the CLI sent (e.g. that a --secret write
-// includes confidential + decryptWith fields — see qfg-ytw).
+// assert on the exact payload the CLI sent.
 
 export const configsUpdateCapture: {body: any} = {body: null}
 

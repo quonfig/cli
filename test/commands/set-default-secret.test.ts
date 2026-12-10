@@ -7,7 +7,6 @@
 import {expect, test} from '@oclif/test'
 
 import {decrypt} from '../../src/secrets/qf1.js'
-import {oldFormatRefusal} from '../../src/secrets/secret-write-flow.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import {
@@ -15,7 +14,6 @@ import {
   allRequestText,
   keys,
   legacyWrites,
-  oldFormatConfig,
   pushes,
   removeWorkspaces,
   resetState,
@@ -28,7 +26,6 @@ import {
 } from './secret-write-fixtures.js'
 
 const PLAINTEXT = 'FAKE_SET_DEFAULT_secret_value_0077'
-const MIGRATE = oldFormatRefusal('db.password')
 
 const sentDoc = () => JSON.parse(pushes()[0].files[0].afterJson)
 const prodRules = () => sentDoc().environments.find((e: {id: string}) => e.id === 'production').rules
@@ -254,70 +251,6 @@ describe('set-default on a secret writes qf1 to secrets/ (qfg-mol-hle PR 3)', fu
       expect(pushes()).to.deep.equal([])
     })
     .it('--secret on a plain config is refused with the create hint')
-
-  test
-    .do(() => {
-      workspace({
-        'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password')),
-        'quonfig.json': TWO_KEYSETS,
-      })
-      state.listed = [{key: 'db.password', type: 'config', valueType: 'string'}]
-      state.documents = {'db.password': oldFormatConfig('db.password')}
-    })
-    .stdout()
-    .stderr()
-    .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`, '--confirm'])
-    .catch((error) => {
-      expect(error.message).to.equal(`Failed to change default: ${MIGRATE}`)
-      expect(pushes()).to.deep.equal([])
-    })
-    .it('an old-format (decryptWith) config is refused with the migrate pointer (Q6)')
-
-  test
-    .do(() => {
-      workspace({
-        'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password')),
-        'quonfig.json': TWO_KEYSETS,
-      })
-      state.listed = [{key: 'db.password', type: 'config', valueType: 'string'}]
-    })
-    .stdout()
-    .stderr()
-    .command([
-      'set-default',
-      'db.password',
-      '--environment=production',
-      '--secret',
-      `--value=${PLAINTEXT}`,
-      '--confirm',
-    ])
-    .catch((error) => {
-      expect(error.message).to.equal(`Failed to change default: ${MIGRATE}`)
-      expect(pushes()).to.deep.equal([])
-    })
-    .it('--secret on an old-format config is refused the same way')
-
-  test
-    .do(() => {
-      workspace({
-        'configs/db.password.json': JSON.stringify(oldFormatConfig('db.password')),
-        'quonfig.json': TWO_KEYSETS,
-        'secrets/db.password.json': storedSecret('db.password'),
-      })
-      state.listed = [{key: 'db.password', type: 'config', valueType: 'string'}]
-      state.documents = {'db.password': oldFormatConfig('db.password')}
-    })
-    .stdout()
-    .stderr()
-    .command(['set-default', 'db.password', '--environment=production', `--value=${PLAINTEXT}`, '--confirm'])
-    .catch((error) => {
-      // qfg-8seuf.21: verify no longer allows the configs/ + secrets/ pair, so
-      // the write is refused before anything is sent.
-      expect(error.message).to.include('the push hook would reject this write')
-      expect(error.message).to.include('Duplicate key "db.password"')
-      expect(pushes()).to.deep.equal([])
-    })
-    .it('a key in both configs/ and secrets/ is refused: the pair is a duplicate key (qfg-8seuf.21)')
 
   test
     .do(() => {
