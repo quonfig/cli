@@ -5,8 +5,10 @@
  * exactly the files its commit message names: one secret (create, set or
  * delete), `quonfig.json` gaining one keyset (`qfg keyset create`, bead
  * qfg-mol-5l7.1), or one keyset gaining or losing its pending key (`qfg
- * keyset rotate start|abort`, bead qfg-mol-5l7.2). A `quonfig.json` write
- * under any other message is refused. The preflight below validates
+ * keyset rotate start|abort`, bead qfg-mol-5l7.2), or a finished rotation:
+ * `quonfig.json` dropping the old key plus the `secrets/` documents whose
+ * values move to the new key (`qfg keyset rotate finish`, bead
+ * qfg-mol-5l7.3). A `quonfig.json` write under any other message is refused. The preflight below validates
  * every `quonfig.json` change against the push hook's rules.
  *
  * Transport: the bare-path transport of `qfg push` (`callConfigsPush`), not
@@ -94,7 +96,15 @@ type RotateIssued = {
   verb: 'rotate-abort' | 'rotate-start'
 }
 
-type IssuedMessage = KeysetIssued | RotateIssued | SingleIssued
+/**
+ * `qfg keyset rotate finish` (bead qfg-mol-5l7.3, spec 12): `publicKeys`
+ * goes from exactly `[current, next]` to exactly `[next]`, and `count`
+ * values in `secrets/` move from `current` to `next` on the same keyset.
+ * PUBLIC entries only.
+ */
+type FinishIssued = {count: number; current: string; keyset: string; next: string; text: string; verb: 'rotate-finish'}
+
+type IssuedMessage = FinishIssued | KeysetIssued | RotateIssued | SingleIssued
 
 const ISSUED_MESSAGES = new WeakMap<object, IssuedMessage>()
 
@@ -200,6 +210,7 @@ export function secretCommitMessage(parts: CommitParts): SecretCommitMessage {
 }
 
 export type KeysetCommitParts =
+  | {current: string; keyset: string; next: string; valuesRewrapped: number; verb: 'rotate-finish'}
   | {current: string; keyset: string; pending: string; verb: 'rotate-abort' | 'rotate-start'}
   | {keyset: string; publicKey: string; verb: 'create-keyset'}
 
@@ -225,7 +236,9 @@ function publicEntryFingerprint(entry: unknown): string {
  *     qfg-mol-5l7.1; text kept from cli 0.14.0 so history greps still match);
  *   - `qfg: keyset rotate start <KEYSET>: add pending key <fp> (write key stays <fp>)`;
  *   - `qfg: keyset rotate abort <KEYSET>: remove pending key <fp> (write key stays <fp>)`
- *     (bead qfg-mol-5l7.2).
+ *     (bead qfg-mol-5l7.2);
+ *   - `qfg: keyset rotate finish <KEYSET>: re-encrypt <n> values from key <fp> to <fp>, now the only key`
+ *     (bead qfg-mol-5l7.3).
  */
 export function keysetCommitMessage(parts: KeysetCommitParts): SecretCommitMessage {
   if (typeof parts !== 'object' || parts === null) bad('no parts')
@@ -233,7 +246,10 @@ export function keysetCommitMessage(parts: KeysetCommitParts): SecretCommitMessa
   const p = parts as Record<string, unknown>
   const verb = p.verb
   const keyset = p.keyset
-  if (verb !== 'create-keyset' && verb !== 'rotate-start' && verb !== 'rotate-abort') bad('unknown verb')
+  if (verb !== 'create-keyset' && verb !== 'rotate-start' && verb !== 'rotate-abort' && verb !== 'rotate-finish') {
+    bad('unknown verb')
+  }
+
   if (typeof keyset !== 'string' || !KEYSET_NAME_RE.test(keyset)) bad('invalid keyset name')
 
   let issued: IssuedMessage
@@ -244,6 +260,22 @@ export function keysetCommitMessage(parts: KeysetCommitParts): SecretCommitMessa
       keyset,
       publicKey: publicKey as string,
       text: `qfg: secret create-keyset ${keyset} with key ${fp}`,
+      verb,
+    }
+  } else if (verb === 'rotate-finish') {
+    const current = p.current
+    const next = p.next
+    const count = p.valuesRewrapped
+    const currentFp = publicEntryFingerprint(current)
+    const nextFp = publicEntryFingerprint(next)
+    if (currentFp === nextFp) bad('the current and next keys are the same key')
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) bad('invalid count of values')
+    issued = {
+      count: count as number,
+      current: current as string,
+      keyset,
+      next: next as string,
+      text: `qfg: keyset rotate finish ${keyset}: re-encrypt ${count} value${count === 1 ? '' : 's'} from key ${currentFp} to ${nextFp}, now the only key`,
       verb,
     }
   } else {
@@ -369,8 +401,13 @@ const describe = (why: string): never => invalid(`the commit message does not de
  * matching kind; a create or set must carry a value on the message's keyset
  * and key fingerprint in the message's scope; a modify must change the file.
  */
-function checkMessageMatches(message: IssuedMessage, deltas: ServerFileDelta[]): void {
+function checkMessageMatches(
+  message: IssuedMessage,
+  deltas: ServerFileDelta[],
+  snapshot: PushWorkspaceFilesInput['snapshot'],
+): void {
   if (message.verb === 'create-keyset') return checkKeysetMatches(message, deltas)
+  if (message.verb === 'rotate-finish') return checkFinishMatches(message, deltas, snapshot)
   if ('pending' in message) return checkRotateMatches(message, deltas)
   const issued: SingleIssued = message
   const file = secretPath(issued.key)
@@ -455,13 +492,28 @@ function checkRotateMatches(issued: RotateIssued, deltas: ServerFileDelta[]): vo
   const one = [issued.current]
   const two = [issued.current, issued.pending]
   const [wantBefore, wantAfter] = issued.verb === 'rotate-start' ? [one, two] : [two, one]
-  const before = JSON.parse(deltas[0].beforeJson!) as Record<string, unknown>
-  const after = JSON.parse(deltas[0].afterJson!) as Record<string, unknown>
+  checkPublicKeysChange(issued.keyset, deltas[0], wantBefore, wantAfter)
+}
+
+/**
+ * `quonfig.json` changes only in `secrets.keysets.<keyset>.publicKeys`, from
+ * exactly `wantBefore` to exactly `wantAfter`; the keyset's other members
+ * and everything else in the file are unchanged (member order and
+ * whitespace aside).
+ */
+function checkPublicKeysChange(
+  keyset: string,
+  delta: ServerFileDelta,
+  wantBefore: string[],
+  wantAfter: string[],
+): void {
+  const before = JSON.parse(delta.beforeJson!) as Record<string, unknown>
+  const after = JSON.parse(delta.afterJson!) as Record<string, unknown>
   const keysetOf = (doc: Record<string, unknown>) =>
-    plainObject(doc.secrets) && plainObject(doc.secrets.keysets) && plainObject(doc.secrets.keysets[issued.keyset])
-      ? (doc.secrets.keysets[issued.keyset] as Record<string, unknown>)
+    plainObject(doc.secrets) && plainObject(doc.secrets.keysets) && plainObject(doc.secrets.keysets[keyset])
+      ? (doc.secrets.keysets[keyset] as Record<string, unknown>)
       : undefined
-  const shown = shownKeysetName(issued.keyset)
+  const shown = shownKeysetName(keyset)
   if (!isDeepStrictEqual(keysetOf(before)?.publicKeys, wantBefore)) {
     describe(
       `${shown} in the workspace does not have exactly the ${wantBefore.length === 1 ? 'one key' : 'two keys'} it names`,
@@ -477,8 +529,91 @@ function checkRotateMatches(issued: RotateIssued, deltas: ServerFileDelta[]): vo
 
   // Put the old list back: what is left must be the old file.
   const rest = structuredClone(after) as {secrets: {keysets: Record<string, {publicKeys: unknown}>}}
-  rest.secrets.keysets[issued.keyset].publicKeys = wantBefore
+  rest.secrets.keysets[keyset].publicKeys = wantBefore
   if (!isDeepStrictEqual(rest, before)) describe(`it changes quonfig.json outside ${shown}.publicKeys`)
+}
+
+const countText = (n: number) => `${n} value${n === 1 ? '' : 's'}`
+
+/**
+ * How many rule values of a secret document move from `from` to `to` (both
+ * `qf1:<KEYSET>:<fp>:` prefixes) between `before` and `after`, or undefined
+ * when anything else differs: another value, a criteria, a member, a rule
+ * or scope added, removed or reordered.
+ */
+function movedValues(before: ScopedDoc, after: ScopedDoc, from: string, to: string): number | undefined {
+  const masked = structuredClone(before)
+  const rulesOf = (d: ScopedDoc) => [d.default?.rules, ...(d.environments ?? []).map((e) => e?.rules)]
+  const afterRules = rulesOf(after)
+  let moved = 0
+  for (const [i, rules] of rulesOf(masked).entries()) {
+    const other = afterRules[i]
+    if (!Array.isArray(rules) || !Array.isArray(other)) continue
+    for (const [j, rule] of rules.entries()) {
+      const was = rule?.value?.value
+      const now = other[j]?.value?.value
+      if (typeof was !== 'string' || typeof now !== 'string' || was === now) continue
+      if (!was.startsWith(from) || !now.startsWith(to)) return undefined
+      rule!.value!.value = now
+      moved++
+    }
+  }
+
+  return isDeepStrictEqual(masked, after) ? moved : undefined
+}
+
+/**
+ * A finish write is exactly: `quonfig.json` taking the keyset from
+ * `[current, next]` to `[next]` (as for start and abort, nothing else in the
+ * file changes); and `secrets/` documents, each modified, in which the ONLY
+ * differences are rule values moving from `qf1:<KEYSET>:<current>:` to
+ * `qf1:<KEYSET>:<next>:`, at least one per document, `count` in all. After
+ * the write no document in `secrets/` may still hold a value on the current
+ * key, so a partial rewrap cannot be pushed. That the moved values hold the
+ * same plaintexts cannot be seen without a key: the command proves it in
+ * memory, with the next private entry, before it calls this writer.
+ */
+function checkFinishMatches(
+  issued: FinishIssued,
+  deltas: ServerFileDelta[],
+  snapshot: PushWorkspaceFilesInput['snapshot'],
+): void {
+  const manifest = deltas.filter((d) => d.path === QUONFIG_JSON)
+  if (manifest.length !== 1 || manifest[0].kind !== 'modify') {
+    describe('it says rotate-finish, which changes quonfig.json, and the write does not modify quonfig.json')
+  }
+
+  checkPublicKeysChange(issued.keyset, manifest[0], [issued.current, issued.next], [issued.next])
+  const from = `qf1:${issued.keyset}:${publicEntryFingerprint(issued.current)}:`
+  const to = `qf1:${issued.keyset}:${publicEntryFingerprint(issued.next)}:`
+  let moved = 0
+  for (const d of deltas) {
+    if (d.path === QUONFIG_JSON) continue
+    if (d.kind !== 'modify' || !SECRET_FILE_RE.test(d.path)) {
+      describe(`it says rotate-finish; the write also changes ${d.path} (${d.kind})`)
+    }
+
+    const n = movedValues(JSON.parse(d.beforeJson!) as ScopedDoc, JSON.parse(d.afterJson!) as ScopedDoc, from, to)
+    if (n === undefined) describe(`${d.path} changes other than values moving to the new key`)
+    if (n === 0) describe(`${d.path} would not change any value`)
+    moved += n!
+  }
+
+  if (moved !== issued.count) {
+    describe(`it says ${countText(issued.count)} are re-encrypted; the write moves ${countText(moved)}`)
+  }
+
+  const after = snapshot.documents()
+  for (const d of deltas) if (d.path !== QUONFIG_JSON) after.set(d.path, d.afterJson!)
+  const left = [...after]
+    .filter(([path, text]) => path.startsWith('secrets/') && text.includes(from))
+    .map(([path]) => path)
+  if (left.length > 0) {
+    describe(
+      `values in ${left.slice(0, 10).join(', ')}${left.length > 10 ? ` and ${left.length - 10} more` : ''} ` +
+        `are still on ${shownKeysetName(issued.keyset)} ${publicEntryFingerprint(issued.current)} after this write`,
+    )
+  }
 }
 
 /**
@@ -600,7 +735,7 @@ export async function pushWorkspaceFiles(
   let deltas: ServerFileDelta[]
   try {
     deltas = toDeltas(files, input.snapshot)
-    checkMessageMatches(issued, deltas)
+    checkMessageMatches(issued, deltas, input.snapshot)
     preflight(input, deltas)
   } catch (error) {
     if (error instanceof SnapshotPathError) throw new SecretWriteError('invalid_input', error.message)
