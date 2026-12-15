@@ -249,14 +249,15 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
 
     const errors: string[] = []
     for (const spec of specs) {
-      // sdk-node 1.10 returns a secret's raw qf1 text as its value (spec
-      // 13.2), so a secret is decrypted here from the raw match, which never
-      // decrypts, and never handed on as ciphertext (plan 3.5, Q11).
+      // A secret is decrypted here from the raw match, which never decrypts,
+      // and never handed on as ciphertext (plan 3.5, Q11). @quonfig/node 2.3+
+      // also decrypts in get(), but reading the raw match keeps the cli's own
+      // keyset lookup and error messages (spec 13.2).
       const raw = quonfig.getRawMatch(spec.configKey)?.config
-      // rawConfig and getRawMatch are public in the pinned @quonfig/node
-      // (^1.10.0; covered by the Mode A tests). The cast is only because
-      // sdk-node's ConfigTypeString union has no `secret` member yet; a
-      // secret entry it stores still carries type "secret" at run time.
+      // rawConfig and getRawMatch are public in @quonfig/node (covered by the
+      // Mode A tests). The cast is only because sdk-node's ConfigTypeString
+      // union has no `secret` member; a secret entry it stores still carries
+      // type "secret" at run time.
       // A secret with no matching rule has no raw match: it falls through to
       // quonfig.get, which reports it as main does ("No value found ...").
       if (raw && (quonfig.rawConfig(spec.configKey)?.type === ('secret' as never) || isQf1Row(raw))) {
@@ -359,7 +360,7 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
       enableSSE: false,
       // A one-shot read: no background polling outlives the resolution.
       // (`fallbackPollEnabled`, not the deprecated `enablePolling`, which
-      // makes @quonfig/node 1.10 print a deprecation warning.)
+      // makes @quonfig/node print a deprecation warning.)
       fallbackPollEnabled: false,
       apiUrls: [getDeliveryUrl()],
     })

@@ -1419,7 +1419,7 @@ __metadata:
     "@oclif/plugin-warn-if-update-available": "npm:3.2.0"
     "@oclif/prettier-config": "npm:^0.2.2"
     "@oclif/test": "npm:^3"
-    "@quonfig/node": "npm:^1.10.0"
+    "@quonfig/node": "npm:^3.0.0"
     "@types/chai": "npm:^4"
     "@types/common-tags": "npm:^1.8.4"
     "@types/lodash.camelcase": "npm:^4.3.9"
@@ -1457,9 +1457,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@quonfig/node@npm:^1.10.0":
-  version: 1.10.0
-  resolution: "@quonfig/node@npm:1.10.0"
+"@quonfig/node@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "@quonfig/node@npm:3.0.0"
   dependencies:
     eventsource: "npm:^4.1.0"
     murmurhash: "npm:^2.0.1"
@@ -1471,7 +1471,7 @@ __metadata:
       optional: true
     winston:
       optional: true
-  checksum: 10c0/10144850f5bde48d45f3476e11fd360c07fb3e014a71221ffe43c87dc307b7512fd67039b056a42ebcc531d60918030b7d55cfcd1408983a8f901ca1100066b2
+  checksum: 10c0/388d88d2b38bb30efb6cbe1b40e7ae65c016fd2d6173da9ab4b3cf5f28ddbe380280ee93845d24d6de7080fb5c6dbe00b4b5efd781eaae0068841f6b5e453516
   languageName: node
   linkType: hard
 
