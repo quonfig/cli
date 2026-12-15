@@ -973,7 +973,8 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       })
       .command(['keyset rotate finish', KS, '--apply'])
       .catch((error) => {
-        expect(error.message).to.contain('someone changed the workspace')
+        expect(error.message).to.contain('someone changed the workspace since the command read it')
+        expect(error.message).to.contain('server: Workspace HEAD moved (expected aaa, got bbb)')
         expect(error.message).to.contain('nothing was written')
         expect(error.message).to.contain(`qfg keyset rotate finish ${KS} --apply`)
         nothingLeaks([error.message])
@@ -1006,11 +1007,39 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       .command(['keyset rotate finish', KS, '--apply'])
       .catch((error) => {
         expect(error.message).to.contain('qfg keyset status')
-        expect(error.message).to.contain('one key')
-        expect(error.message).to.contain('do not drop')
+        expect(error.message).to.contain(
+          'Do not drop the old private entry anywhere until qfg keyset status shows one key',
+        )
+        expect(error.message).to.not.contain('Check qfg keyset status')
+        expect(error.message).to.not.contain('nothing was written')
         nothingLeaks([error.message])
       })
       .it('an unknown result says to check status and not to drop the old key yet')
+
+    for (const apply of [false, true]) {
+      test
+        .env({[KS]: BOTH})
+        .stdout()
+        .stderr()
+        .do(() => {
+          const bad = JSON.stringify(
+            {...JSON.parse(secretDoc('a', current.publicEntry)), sendToClientSdk: true},
+            null,
+            2,
+          )
+          workspace(twoKeys({'secrets/a.json': bad}))
+        })
+        .command(['keyset rotate finish', KS, ...(apply ? ['--apply'] : [])])
+        .catch((error) => {
+          expect(error.message).to.match(new RegExp(`^Cannot finish the rotation of ${KS}: secrets/a.json: `))
+          expect(error.message).to.contain('sendToClientSdk must be false or absent')
+          expect(error.message).to.contain('nothing was written')
+          nothingLeaks([error.message])
+        })
+        .it(`${apply ? '--apply' : 'the dry run'} refuses a write the writer would refuse, sending no push`, () => {
+          expect(pushes()).to.deep.equal([])
+        })
+    }
 
     test
       .env({[KS]: BOTH})
@@ -1023,6 +1052,46 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       .it('refuses when no rotation is pending', () => {
         expect(pushes()).to.deep.equal([])
       })
+  })
+
+  describe('a refused write says nothing was written', () => {
+    const statuses: Array<[string, {body: unknown; status: number}]> = [
+      ['400', {body: {json: {message: 'bad shape'}}, status: 400}],
+      ['401', {body: {json: {message: 'who are you'}}, status: 401}],
+      ['403 without denials', {body: {json: {message: 'forbidden'}}, status: 403}],
+      ['409', {body: {json: {message: 'other conflict'}}, status: 409}],
+      ['422', {body: {json: {message: 'hook says no'}}, status: 422}],
+    ]
+    const commands: Array<[string, string[], () => void]> = [
+      ['keyset rotate start', ['keyset rotate start', KS], () => terminal()],
+      ['keyset rotate abort', ['keyset rotate abort', KS], () => workspace(twoKeys())],
+      [
+        'keyset rotate finish',
+        ['keyset rotate finish', KS, '--apply'],
+        () => workspace(twoKeys({'secrets/b.json': secretDoc('b', current.publicEntry)})),
+      ],
+      ['keyset create', ['keyset create', 'QUONFIG_KEYSET_NEW'], () => terminal()],
+    ]
+    for (const [name, argv, setup] of commands) {
+      for (const [label, response] of statuses) {
+        test
+          .env({[KS]: `${current.privateEntry},${pending.privateEntry}`})
+          .stdout()
+          .stderr()
+          .do(() => {
+            setup()
+            state.push = response
+          })
+          .command(argv)
+          .catch((error) => {
+            expect(error.message).to.contain('nothing was written')
+            noPrivateEntryOutside([error.message])
+          })
+          .it(`${name}: HTTP ${label}`, () => {
+            expect(pushes()).to.have.length(1)
+          })
+      }
+    }
   })
 
   describe('keyset status', () => {

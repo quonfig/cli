@@ -5,8 +5,18 @@ import type {JsonObj} from '../../../result.js'
 import {APICommand} from '../../../index.js'
 import {KeysetCommandError, checkNewKeysetName} from '../../../secrets/keyset-admin.js'
 import {type RotateFinishPlan, planRotateFinish} from '../../../secrets/keyset-finish.js'
-import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../../secrets/secret-command.js'
-import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../../secrets/write-secret.js'
+import {
+  cleanupQuietly,
+  keysetWriteFailure,
+  knownSecretFailure,
+  openCommandSnapshot,
+} from '../../../secrets/secret-command.js'
+import {
+  SecretWriteError,
+  checkWorkspaceFiles,
+  keysetCommitMessage,
+  pushWorkspaceFiles,
+} from '../../../secrets/write-secret.js'
 import {shownKeysetName} from '../../../secrets/qf1.js'
 import {checkmark} from '../../../util/color.js'
 
@@ -98,21 +108,22 @@ To undo while the old entry is still held: git revert the commit.`
         name,
         process.env,
       )
-      if (flags.apply) {
-        ;({commitSha} = await pushWorkspaceFiles({
-          files: plan.files,
-          message: keysetCommitMessage({
-            current: plan.current,
-            keyset: name,
-            next: plan.next,
-            valuesRewrapped: plan.valuesRewrapped,
-            verb: 'rotate-finish',
-          }),
-          orgSlug: target.orgSlug,
-          snapshot: target.snapshot,
-          workspaceId: target.workspaceId,
-        }))
+      const write = {
+        files: plan.files,
+        message: keysetCommitMessage({
+          current: plan.current,
+          keyset: name,
+          next: plan.next,
+          valuesRewrapped: plan.valuesRewrapped,
+          verb: 'rotate-finish',
+        }),
+        orgSlug: target.orgSlug,
+        snapshot: target.snapshot,
+        workspaceId: target.workspaceId,
       }
+      // The dry run makes every check the write makes, short of sending it.
+      if (flags.apply) ({commitSha} = await pushWorkspaceFiles(write))
+      else checkWorkspaceFiles(write)
     } catch (error) {
       return this.err(`${fail}: ${this.failureText(error, name)}`)
     } finally {
@@ -170,21 +181,24 @@ To undo while the old entry is still held: git revert the commit.`
     if (error instanceof SecretWriteError) {
       if (error.code === 'denied') return `${ADMIN_ONLY}; nothing was written. ${sentence(error.message)}`
       if (error.code === 'conflict') {
+        const why = error.serverReason ? ` (server: ${error.serverReason})` : ''
         return (
-          'someone changed the workspace since this command read it, so nothing was written. ' +
+          `someone changed the workspace since the command read it${why}; nothing was written. ` +
           `Run qfg keyset rotate finish ${name} --apply again`
         )
       }
 
       if (error.code === 'unknown_result' || error.code === 'server_error') {
         return (
-          `${error.message}. Check qfg keyset status: if ${shownKeysetName(name)} has one key, the commit landed and ` +
-          'the rotation is finished; if it still has two, run the finish again. Either way, do not drop the old ' +
-          'private entry anywhere until status shows one key'
+          `${error.message}. If ${shownKeysetName(name)} has one key, the commit landed and the rotation is ` +
+          'finished; if it still has two, run the finish again. Do not drop the old private entry anywhere until ' +
+          'qfg keyset status shows one key'
         )
       }
     }
 
+    // A refusal the writer can prove left the workspace as it was says so.
+    if (error instanceof SecretWriteError) return keysetWriteFailure(error)
     const failure = knownSecretFailure(error)
     if (failure !== undefined) return failure
     throw error
