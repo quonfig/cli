@@ -61,8 +61,8 @@ secrets. Writing secrets to the keyset needs only the public key.`
 
   static examples = [
     '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET',
-    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --private-key-file ./prod.key',
-    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --workspace acme/app --json --private-key-file ./prod.key',
+    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --private-key-file ~/prod.key',
+    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --workspace acme/app --json --private-key-file ~/prod.key',
   ]
 
   static flags = {...PRIVATE_ENTRY_FLAGS}

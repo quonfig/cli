@@ -9,10 +9,10 @@ import KeysetCreate from '../keyset/create.js'
  * also under --json.
  */
 export default class SecretCreateKeyset extends KeysetCreate {
-  // spread, which copies only a class's own static members.
+  // args, description, examples and flags are redeclared, not inherited: oclif reads a
+  // command's options with an object spread, which copies only a class's own static members.
   static args = KeysetCreate.args
 
-  // Redeclared, not inherited: oclif reads a command's options with an object
   static description = `Deprecated: use qfg keyset create (same flags and behaviour).
 
 ${KeysetCreate.description}`

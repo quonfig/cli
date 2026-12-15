@@ -15,6 +15,7 @@ import type {ConfigPushInput} from '../../src/push/run-push.js'
 
 import {
   KeysetCommandError,
+  addKeysetToManifest,
   appendPendingKey,
   planRotateAbort,
   planRotateStart,
@@ -389,6 +390,21 @@ describe('keyset rotate commits (qfg-mol-5l7.2)', () => {
       ),
     )
     expect(e1.code).to.equal('invalid_input')
+    expect(sent).to.deep.equal([])
+
+    const e2 = await failure(
+      pushWorkspaceFiles(
+        {
+          files: [{afterJson: addKeysetToManifest(before, 'QUONFIG_KEYSET_NEW', b.publicEntry), path: 'quonfig.json'}],
+          message: startMessage(),
+          orgSlug: 'acme',
+          snapshot: snapshotOf(before),
+          workspaceId: WS,
+        },
+        push,
+      ),
+    )
+    expect(e2.code).to.equal('invalid_input')
     expect(sent).to.deep.equal([])
   })
 

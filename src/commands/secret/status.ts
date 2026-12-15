@@ -8,10 +8,10 @@ import KeysetStatus from '../keyset/status.js'
  * deprecation line on stderr, also under --json.
  */
 export default class SecretStatus extends KeysetStatus {
-  // spread, which copies only a class's own static members.
+  // args, description, examples and flags are redeclared, not inherited: oclif reads a
+  // command's options with an object spread, which copies only a class's own static members.
   static args = KeysetStatus.args
 
-  // Redeclared, not inherited: oclif reads a command's options with an object
   static description = `Deprecated: use qfg keyset status (same flags and output).
 
 ${KeysetStatus.description}`

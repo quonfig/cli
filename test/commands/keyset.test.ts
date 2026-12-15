@@ -359,6 +359,13 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
         ['QUONFIG_KEYSET_STAGING'],
       ],
       ['an existing keyset', () => {}, [KS]],
+      [
+        'a workspace snapshot that cannot be opened',
+        () => {
+          state.repoUrl = pathToFileURL(path.join(os.tmpdir(), `qfg-no-such-repo-${process.pid}`)).href
+        },
+        ['QUONFIG_KEYSET_STAGING'],
+      ],
     ] as const) {
       test
         .stdout()
@@ -508,6 +515,23 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       .stdout()
       .stderr()
       .do(() => terminal())
+      .do(() => {
+        state.repoUrl = pathToFileURL(path.join(os.tmpdir(), `qfg-no-such-repo-${process.pid}`)).href
+      })
+      .command(['keyset rotate start', KS, '--private-key-file', keyPath('nosnap.key')])
+      .catch((error) => {
+        expect(error.message).to.match(/^Cannot start rotating /)
+        noPrivateEntryOutside([error.message])
+      })
+      .it('--private-key-file: a workspace snapshot that cannot be opened removes the empty file', (ctx) => {
+        expect(fs.existsSync(keyPath('nosnap.key'))).to.equal(false)
+        expect(pushes()).to.deep.equal([])
+        noPrivateEntryOutside([ctx.stdout, ctx.stderr])
+      })
+
+    test
+      .stdout()
+      .stderr()
       .command(['keyset rotate start', 'QUONFIG_KEYSET_STAGING', '--private-key-file', keyPath('x.key')])
       .catch((error) => {
         expect(error.message).to.match(/^Cannot start rotating QUONFIG_KEYSET_STAGING: /)

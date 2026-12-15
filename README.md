@@ -1681,9 +1681,9 @@ DESCRIPTION
 EXAMPLES
   $ qfg keyset create QUONFIG_KEYSET
 
-  $ qfg keyset create QUONFIG_KEYSET_PROD --private-key-file ./prod.key
+  $ qfg keyset create QUONFIG_KEYSET_PROD --private-key-file ~/prod.key
 
-  $ qfg keyset create QUONFIG_KEYSET_PROD --workspace acme/app --json --private-key-file ./prod.key
+  $ qfg keyset create QUONFIG_KEYSET_PROD --workspace acme/app --json --private-key-file ~/prod.key
 ```
 
 _See code: [src/commands/keyset/create.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/create.ts)_
@@ -1776,9 +1776,9 @@ DESCRIPTION
 EXAMPLES
   $ qfg keyset rotate start QUONFIG_KEYSET_PROD
 
-  $ qfg keyset rotate start QUONFIG_KEYSET_PROD --private-key-file ./prod-next.key
+  $ qfg keyset rotate start QUONFIG_KEYSET_PROD --private-key-file ~/prod-next.key
 
-  $ qfg keyset rotate start QUONFIG_KEYSET_PROD --json --private-key-file ./prod-next.key
+  $ qfg keyset rotate start QUONFIG_KEYSET_PROD --json --private-key-file ~/prod-next.key
 ```
 
 _See code: [src/commands/keyset/rotate/start.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/rotate/start.ts)_

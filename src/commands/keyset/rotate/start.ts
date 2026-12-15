@@ -51,8 +51,8 @@ To back out before finishing: qfg keyset rotate abort <KEYSET>.`
 
   static examples = [
     '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD',
-    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --private-key-file ./prod-next.key',
-    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --json --private-key-file ./prod-next.key',
+    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --private-key-file ~/prod-next.key',
+    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --json --private-key-file ~/prod-next.key',
   ]
 
   static flags = {...PRIVATE_ENTRY_FLAGS}
