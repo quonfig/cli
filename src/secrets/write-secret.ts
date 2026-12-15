@@ -3,9 +3,10 @@
  * app-quonfig's existing `configs.push` route, locked to the snapshot it was
  * built from. Bead qfg-mol-hle, plan section 0 and Q1. Every write is
  * exactly the files its commit message names: one secret (create, set or
- * delete) or `quonfig.json` gaining one
- * keyset (`qfg secret create-keyset`, bead qfg-mol-5l7.1). A `quonfig.json`
- * write under any other message is refused. The preflight below validates
+ * delete), `quonfig.json` gaining one keyset (`qfg keyset create`, bead
+ * qfg-mol-5l7.1), or one keyset gaining or losing its pending key (`qfg
+ * keyset rotate start|abort`, bead qfg-mol-5l7.2). A `quonfig.json` write
+ * under any other message is refused. The preflight below validates
  * every `quonfig.json` change against the push hook's rules.
  *
  * Transport: the bare-path transport of `qfg push` (`callConfigsPush`), not
@@ -47,14 +48,8 @@ import {isDeepStrictEqual} from 'node:util'
 
 import type {ConfigPushInput, ConfigPushResult, PushDenial, ServerFileDelta} from '../push/run-push.js'
 
-import {
-  KEYSET_NAME_RE,
-  FINGERPRINT_RE,
-  PUBLIC_KEY_PREFIX,
-  fingerprint,
-  parsePublicKeyEntry,
-  shownKeysetName,
-} from './qf1.js'
+import {formatOfPublicEntry} from './key-formats.js'
+import {KEYSET_NAME_RE, FINGERPRINT_RE, shownKeysetName} from './qf1.js'
 import {SecretDocumentError, assertWritableSecretDocument, secretPath} from './secret-doc.js'
 import {SnapshotPathError, type WorkspaceSnapshot} from './workspace-snapshot.js'
 import {validateFileMap} from '../verify/validate.js'
@@ -80,13 +75,26 @@ type SingleIssued = {
 }
 
 /**
- * `qfg secret create-keyset` (bead qfg-mol-5l7.1): `quonfig.json` gains
+ * `qfg keyset create` (bead qfg-mol-5l7.1): `quonfig.json` gains
  * `secrets.keysets.<keyset>` = `{publicKeys: [publicKey]}` and nothing else
  * changes. Only the PUBLIC entry is held; the text names its fingerprint.
  */
 type KeysetIssued = {keyset: string; publicKey: string; text: string; verb: 'create-keyset'}
 
-type IssuedMessage = KeysetIssued | SingleIssued
+/**
+ * `qfg keyset rotate start|abort` (bead qfg-mol-5l7.2, spec 12): the
+ * keyset's `publicKeys` goes from `[current]` to `[current, pending]`
+ * (start) or back (abort), and nothing else changes. PUBLIC entries only.
+ */
+type RotateIssued = {
+  current: string
+  keyset: string
+  pending: string
+  text: string
+  verb: 'rotate-abort' | 'rotate-start'
+}
+
+type IssuedMessage = KeysetIssued | RotateIssued | SingleIssued
 
 const ISSUED_MESSAGES = new WeakMap<object, IssuedMessage>()
 
@@ -191,35 +199,70 @@ export function secretCommitMessage(parts: CommitParts): SecretCommitMessage {
   return message
 }
 
-export type KeysetCommitParts = {keyset: string; publicKey: string; verb: 'create-keyset'}
+export type KeysetCommitParts =
+  | {current: string; keyset: string; pending: string; verb: 'rotate-abort' | 'rotate-start'}
+  | {keyset: string; publicKey: string; verb: 'create-keyset'}
 
 /**
- * `qfg: secret create-keyset <KEYSET> with key <fingerprint>` (bead
- * qfg-mol-5l7.1). The keyset must pass spec 2 and the key must be a valid
- * PUBLIC key entry (spec 6.1), so a private key cannot be carried in; the
- * text names only the keyset and the public key's fingerprint.
+ * The fingerprint of a PUBLIC key entry, looked up in the key format table
+ * (spec 6.1). Never echoes the value: it may be a private key passed by mistake.
  */
-export function keysetCommitMessage(parts: KeysetCommitParts): SecretCommitMessage {
-  if (typeof parts !== 'object' || parts === null) bad('no parts')
-  const p = parts as Record<string, unknown>
-  const verb = p.verb
-  const keyset = p.keyset
-  const publicKey = p.publicKey
-  if (verb !== 'create-keyset') bad('unknown verb')
-  if (typeof keyset !== 'string' || !KEYSET_NAME_RE.test(keyset)) bad('invalid keyset name')
-  // Never echo the value: it may be a private key passed by mistake.
-  if (typeof publicKey !== 'string' || !publicKey.startsWith(PUBLIC_KEY_PREFIX)) {
-    bad('the key is not a public key entry')
-  }
-
-  let fp: string
+function publicEntryFingerprint(entry: unknown): string {
+  const format = formatOfPublicEntry(entry)
+  if (!format) bad('the key is not a public key entry')
   try {
-    fp = fingerprint(parsePublicKeyEntry(publicKey))
+    return format!.publicFingerprint(entry as string)
   } catch {
     bad('the key is not a public key entry')
   }
+}
 
-  const issued: KeysetIssued = {keyset, publicKey, text: `qfg: secret create-keyset ${keyset} with key ${fp}`, verb}
+/**
+ * The keyset commit messages. Every keyset must pass spec 2 and every key
+ * must be a valid PUBLIC key entry (spec 6.1), so a private key cannot be
+ * carried in; the texts name only the keyset and fingerprints:
+ *   - `qfg: secret create-keyset <KEYSET> with key <fp>` (bead
+ *     qfg-mol-5l7.1; text kept from cli 0.14.0 so history greps still match);
+ *   - `qfg: keyset rotate start <KEYSET>: add pending key <fp> (write key stays <fp>)`;
+ *   - `qfg: keyset rotate abort <KEYSET>: remove pending key <fp> (write key stays <fp>)`
+ *     (bead qfg-mol-5l7.2).
+ */
+export function keysetCommitMessage(parts: KeysetCommitParts): SecretCommitMessage {
+  if (typeof parts !== 'object' || parts === null) bad('no parts')
+  // Each part is read exactly once, as in secretCommitMessage.
+  const p = parts as Record<string, unknown>
+  const verb = p.verb
+  const keyset = p.keyset
+  if (verb !== 'create-keyset' && verb !== 'rotate-start' && verb !== 'rotate-abort') bad('unknown verb')
+  if (typeof keyset !== 'string' || !KEYSET_NAME_RE.test(keyset)) bad('invalid keyset name')
+
+  let issued: IssuedMessage
+  if (verb === 'create-keyset') {
+    const publicKey = p.publicKey
+    const fp = publicEntryFingerprint(publicKey)
+    issued = {
+      keyset,
+      publicKey: publicKey as string,
+      text: `qfg: secret create-keyset ${keyset} with key ${fp}`,
+      verb,
+    }
+  } else {
+    const current = p.current
+    const pending = p.pending
+    const currentFp = publicEntryFingerprint(current)
+    const pendingFp = publicEntryFingerprint(pending)
+    if (currentFp === pendingFp) bad('the current and pending keys are the same key')
+    const action = verb === 'rotate-start' ? 'start' : 'abort'
+    const change = verb === 'rotate-start' ? 'add' : 'remove'
+    issued = {
+      current: current as string,
+      keyset,
+      pending: pending as string,
+      text: `qfg: keyset rotate ${action} ${keyset}: ${change} pending key ${pendingFp} (write key stays ${currentFp})`,
+      verb,
+    }
+  }
+
   const message = Object.freeze({text: issued.text})
   ISSUED_MESSAGES.set(message, issued)
   return message
@@ -328,6 +371,7 @@ const describe = (why: string): never => invalid(`the commit message does not de
  */
 function checkMessageMatches(message: IssuedMessage, deltas: ServerFileDelta[]): void {
   if (message.verb === 'create-keyset') return checkKeysetMatches(message, deltas)
+  if ('pending' in message) return checkRotateMatches(message, deltas)
   const issued: SingleIssued = message
   const file = secretPath(issued.key)
   if (deltas.length !== 1 || deltas[0].path !== file) {
@@ -397,6 +441,47 @@ function checkKeysetMatches(issued: KeysetIssued, deltas: ServerFileDelta[]): vo
 }
 
 /**
+ * A rotate write modifies `quonfig.json` only in
+ * `secrets.keysets.<keyset>.publicKeys`: start goes from exactly
+ * `[current]` to exactly `[current, pending]`, abort the other way. The
+ * keyset's other members and everything else in the file are unchanged
+ * (member order and whitespace aside).
+ */
+function checkRotateMatches(issued: RotateIssued, deltas: ServerFileDelta[]): void {
+  if (deltas.length !== 1 || deltas[0].path !== QUONFIG_JSON || deltas[0].kind !== 'modify') {
+    describe(`it says ${issued.verb}; the write changes ${deltas.map((d) => `${d.path} (${d.kind})`).join(', ')}`)
+  }
+
+  const one = [issued.current]
+  const two = [issued.current, issued.pending]
+  const [wantBefore, wantAfter] = issued.verb === 'rotate-start' ? [one, two] : [two, one]
+  const before = JSON.parse(deltas[0].beforeJson!) as Record<string, unknown>
+  const after = JSON.parse(deltas[0].afterJson!) as Record<string, unknown>
+  const keysetOf = (doc: Record<string, unknown>) =>
+    plainObject(doc.secrets) && plainObject(doc.secrets.keysets) && plainObject(doc.secrets.keysets[issued.keyset])
+      ? (doc.secrets.keysets[issued.keyset] as Record<string, unknown>)
+      : undefined
+  const shown = shownKeysetName(issued.keyset)
+  if (!isDeepStrictEqual(keysetOf(before)?.publicKeys, wantBefore)) {
+    describe(
+      `${shown} in the workspace does not have exactly the ${wantBefore.length === 1 ? 'one key' : 'two keys'} it names`,
+    )
+  }
+
+  const afterKeyset = keysetOf(after)
+  if (!isDeepStrictEqual(afterKeyset?.publicKeys, wantAfter)) {
+    describe(
+      `quonfig.json does not leave ${shown} with exactly the ${wantAfter.length === 1 ? 'one key' : 'two keys'} it names`,
+    )
+  }
+
+  // Put the old list back: what is left must be the old file.
+  const rest = structuredClone(after) as {secrets: {keysets: Record<string, {publicKeys: unknown}>}}
+  rest.secrets.keysets[issued.keyset].publicKeys = wantBefore
+  if (!isDeepStrictEqual(rest, before)) describe(`it changes quonfig.json outside ${shown}.publicKeys`)
+}
+
+/**
  * Run the push hook's validator over the tree this commit would create (the
  * NEW quonfig.json when the write changes it) and refuse on errors this
  * write is responsible for: any error naming a written file; and, when the
@@ -447,7 +532,7 @@ const unknownResult = (check: string) =>
 
 /** The command that shows whether a write of this kind landed. */
 const checkCommand = (issued: IssuedMessage): string =>
-  'key' in issued ? `qfg info ${issued.key}` : 'qfg secret status'
+  'key' in issued ? `qfg info ${issued.key}` : 'qfg keyset status'
 
 /**
  * callConfigsPush throws for outcomes it does not map; turn each into a

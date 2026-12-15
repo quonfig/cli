@@ -249,7 +249,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .command(['secret create-keyset', 'QUONFIG_KEYSET'])
       .catch((error) => {
         expect(error.message).to.contain('QUONFIG_KEYSET already exists in quonfig.json')
-        expect(error.message).to.contain('qfg secret add-key')
+        expect(error.message).to.contain('qfg keyset rotate start QUONFIG_KEYSET')
         expect(error.message).to.contain('nothing was written')
         noPrivateEntryOutside(error.message)
       })
@@ -299,7 +299,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
       .catch((error) => {
         expect(error.message).to.match(/^Cannot create keyset: /)
-        expect(error.message).to.contain('qfg secret status')
+        expect(error.message).to.contain('qfg keyset status')
         expect(error.message).to.contain('private key was not shown')
         noPrivateEntryOutside(error.message)
       })
@@ -397,7 +397,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .catch((error) => {
         expect(error.message).to.match(/^Cannot create keyset: /)
         expect(error.message).to.contain('the result is unknown')
-        expect(error.message).to.contain('qfg secret status')
+        expect(error.message).to.contain('qfg keyset status')
         expect(error.message).to.contain('private key was not shown')
         noPrivateEntryOutside(error.message)
       })

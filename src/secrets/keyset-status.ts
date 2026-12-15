@@ -1,5 +1,5 @@
 /**
- * The report behind `qfg secret status` (bead qfg-mol-5l7.1; plan Round 3
+ * The report behind `qfg keyset status` (bead qfg-mol-5l7.1; plan Round 3
  * "CLI UX"): per keyset declared in `quonfig.json`, its public keys in order
  * (the first is the write key), what THIS machine's env var for the keyset
  * holds, and how many `secrets/` values sit on each key. Values are counted
@@ -44,6 +44,11 @@ export type KeysetStatus = {
   name: string
   /** Values on a listed key other than the write key. */
   offWriteKey: Array<{fingerprint: string} & ValueLocation>
+  /**
+   * A rotation in progress (spec 12): more than one valid public key. The
+   * write key and the keys after it; `null` when the keyset has one key.
+   */
+  rotation: {current: string; pending: string[]} | null
   valuesOffWriteKey: number
   /** Fingerprint of `publicKeys[0]`, or null when it is not a valid public key. */
   writeKey: null | string
@@ -192,6 +197,10 @@ export function secretStatus(input: SecretStatusInput, env: EnvLookup): SecretSt
       local,
       name: ks.name,
       offWriteKey,
+      rotation:
+        writeKey !== null && ks.fingerprints.length > 1
+          ? {current: writeKey, pending: ks.fingerprints.filter((fp) => fp !== writeKey)}
+          : null,
       valuesOffWriteKey: offWriteKey.length,
       writeKey,
     }
@@ -263,11 +272,32 @@ function localLine(ks: KeysetStatus, all: KeysetStatus[]): string {
   }
 }
 
+/**
+ * "rotation in progress" (spec 12) and what to do next. The keyset name in
+ * the commands is the full one: these are instructions to copy.
+ */
+function rotationLines(ks: KeysetStatus, rotation: NonNullable<KeysetStatus['rotation']>): string[] {
+  if (rotation.pending.length > 1) {
+    return [
+      `  rotation in progress: write key ${rotation.current}, pending keys ${rotation.pending.join(', ')}`,
+      `  publicKeys lists ${rotation.pending.length + 1} public keys; qfg keyset rotate works on one key, or two during a rotation.`,
+      '  Bring the list back to two by hand (no value may use a key you remove) before running it.',
+    ]
+  }
+
+  return [
+    `  rotation in progress: write key ${rotation.current}, pending key ${rotation.pending[0]}`,
+    `  Next: put the pending key's private entry in ${ks.name} beside the current one (comma-separated)`,
+    `  on every runtime that reads it and deploy, then run qfg keyset rotate finish ${ks.name}.`,
+    `  To back out: qfg keyset rotate abort ${ks.name}`,
+  ]
+}
+
 /** The human text of a status report. Names, fingerprints, counts and locations only. */
 export function formatSecretStatus(report: SecretStatusReport): string {
   const blocks: string[] = []
   if (report.keysets.length === 0) {
-    blocks.push('No keysets in quonfig.json. Create one with: qfg secret create-keyset QUONFIG_KEYSET')
+    blocks.push('No keysets in quonfig.json. Create one with: qfg keyset create QUONFIG_KEYSET')
   }
 
   for (const ks of report.keysets) {
@@ -279,6 +309,7 @@ export function formatSecretStatus(report: SecretStatusReport): string {
       )
     }
 
+    if (ks.rotation !== null) lines.push(...rotationLines(ks, ks.rotation))
     if (ks.writeKey === null) {
       lines.push('  publicKeys[0] is not a valid public key, so nothing can be written to this keyset')
     } else if (ks.valuesOffWriteKey > 0) {
