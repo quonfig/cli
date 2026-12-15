@@ -10,6 +10,10 @@ import * as path from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 import Create from '../../src/commands/create.js'
+import KeysetCreate from '../../src/commands/keyset/create.js'
+import KeysetRotateAbort from '../../src/commands/keyset/rotate/abort.js'
+import KeysetRotateStart from '../../src/commands/keyset/rotate/start.js'
+import KeysetStatus from '../../src/commands/keyset/status.js'
 import SecretCreateKeyset from '../../src/commands/secret/create-keyset.js'
 import SecretStatus from '../../src/commands/secret/status.js'
 import SetDefault from '../../src/commands/set-default.js'
@@ -87,6 +91,10 @@ describe('secret command help (qfg-mol-hle PR 6)', function () {
   for (const [name, description] of [
     ['secret create-keyset', SecretCreateKeyset.description],
     ['secret status', SecretStatus.description],
+    ['keyset create', KeysetCreate.description],
+    ['keyset status', KeysetStatus.description],
+    ['keyset rotate start', KeysetRotateStart.description],
+    ['keyset rotate abort', KeysetRotateAbort.description],
   ] as const) {
     it(`${name}: every description line fits the help width`, () => {
       const long = String(description)
@@ -108,5 +116,53 @@ describe('secret command help (qfg-mol-hle PR 6)', function () {
     expect(text).to.include('nothing is decrypted')
     expect(text).to.include('never prints a private key')
     expect(text).to.include('qfg secret status --json')
+  })
+
+  // qfg-mol-5l7.2: the top-level keyset group (spec 12, decision 51).
+  it('keyset create --help documents both private entry flags and the terminal rule', () => {
+    const text = help('keyset create')
+    expect(text).to.include('--private-key-file')
+    expect(text).to.include('--print-private-key')
+    expect(text).to.match(/not a\s+terminal/)
+    expect(text).to.include('qfg keyset create QUONFIG_KEYSET_PROD')
+  })
+
+  it('keyset rotate start --help gives the order of operations and the way back', () => {
+    const text = help('keyset rotate start')
+    expect(text).to.include('--private-key-file')
+    expect(text).to.include('qfg keyset rotate finish')
+    expect(text).to.include('qfg keyset rotate abort')
+    expect(text).to.include('qfg keyset rotate start QUONFIG_KEYSET_PROD')
+  })
+
+  it('keyset rotate abort --help says it refuses while values use the pending key', () => {
+    const text = help('keyset rotate abort')
+    expect(text).to.match(/refuses/i)
+    expect(text).to.include('qfg keyset rotate abort QUONFIG_KEYSET_PROD')
+    expect(text).to.not.include('--private-key-file')
+  })
+
+  it('keyset status --help never prints a key', () => {
+    const text = help('keyset status')
+    expect(text).to.include('never prints a private key')
+    expect(text).to.include('rotation in progress')
+  })
+
+  it('the old names say they are deprecated in their help', () => {
+    expect(help('secret create-keyset')).to.include('Deprecated: use qfg keyset create')
+    expect(help('secret status')).to.include('Deprecated: use qfg keyset status')
+  })
+
+  it('no keyset command name contains a bare "key" (decision 51)', () => {
+    // `keyset rotate` is a topic of its own, listed with its commands in its own help.
+    const text = `${help('keyset')}\n${help('keyset rotate')}`
+    for (const id of ['keyset create', 'keyset status', 'keyset rotate start', 'keyset rotate abort']) {
+      expect(text).to.include(id)
+    }
+
+    for (const line of text.split('\n').filter((l) => /^\s+keyset /.test(l))) {
+      const name = line.trim().split(/\s{2,}/)[0]
+      expect(name.split(' '), name).to.not.include('key')
+    }
   })
 })

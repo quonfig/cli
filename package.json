@@ -90,6 +90,12 @@
       "cr": {
         "description": "Review, merge, and close change requests (proposed config changes waiting to go live)."
       },
+      "keyset": {
+        "description": "Manage keysets: the locks secrets/ values are encrypted to (create, status, rotate)."
+      },
+      "keyset:rotate": {
+        "description": "Rotate a keyset to a new key: start, then finish or abort."
+      },
       "secret": {
         "description": "Manage qf1 secrets (secrets/ encrypted to keysets from quonfig.json)."
       }

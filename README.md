@@ -153,6 +153,10 @@ script doesn't need to know which env it's running in.
 * [`qfg info [NAME]`](#qfg-info-name)
 * [`qfg init [DIRECTORY]`](#qfg-init-directory)
 * [`qfg interactive`](#qfg-interactive)
+* [`qfg keyset create KEYSET`](#qfg-keyset-create-keyset)
+* [`qfg keyset rotate abort KEYSET`](#qfg-keyset-rotate-abort-keyset)
+* [`qfg keyset rotate start KEYSET`](#qfg-keyset-rotate-start-keyset)
+* [`qfg keyset status`](#qfg-keyset-status)
 * [`qfg list`](#qfg-list)
 * [`qfg log`](#qfg-log)
 * [`qfg log-level NAME`](#qfg-log-level-name)
@@ -171,8 +175,6 @@ script doesn't need to know which env it's running in.
 * [`qfg sdk-key create`](#qfg-sdk-key-create)
 * [`qfg sdk-key list`](#qfg-sdk-key-list)
 * [`qfg sdk-key revoke KEYID`](#qfg-sdk-key-revoke-keyid)
-* [`qfg secret create-keyset KEYSET`](#qfg-secret-create-keyset-keyset)
-* [`qfg secret status`](#qfg-secret-status)
 * [`qfg serve`](#qfg-serve)
 * [`qfg set-default [NAME]`](#qfg-set-default-name)
 * [`qfg set-rollout [NAME]`](#qfg-set-rollout-name)
@@ -1625,6 +1627,209 @@ EXAMPLES
 
 _See code: [src/commands/interactive.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/interactive.ts)_
 
+## `qfg keyset create KEYSET`
+
+Create a keyset: mint a key pair and add its public key to quonfig.json.
+
+```
+USAGE
+  $ qfg keyset create KEYSET [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--print-private-key |
+    --private-key-file PATH]
+
+ARGUMENTS
+  KEYSET  the keyset name, which is also the env var that will hold its private key (QUONFIG_KEYSET...)
+
+FLAGS
+  --print-private-key      print the private key entry even when stdout is not a terminal (a pipe, a log, an agent
+                           transcript)
+  --private-key-file=PATH  write the private key entry to this new file (mode 0600; never overwrites) instead of
+                           printing it
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Create a keyset: mint a key pair and add its public key to quonfig.json.
+
+  The keyset name is also the name of the env var that holds its private key
+  on every runtime that reads its secrets. It matches
+  ^QUONFIG_KEYSET(_[A-Z0-9]+)*$, for example QUONFIG_KEYSET or
+  QUONFIG_KEYSET_PROD.
+
+  This mints a new X25519 key pair on this machine and writes ONE commit that
+  adds secrets.keysets.<KEYSET>.publicKeys = [<public key>] to quonfig.json.
+  Changing quonfig.json needs an admin of the workspace. It refuses a keyset
+  that already exists, and a quonfig.json not in the layout Quonfig writes
+  (two-space JSON), so that nothing but the new keyset changes.
+
+  Only after the commit has landed, it hands over the private key entry
+  (qf1-priv-...), once; Quonfig never stores it. With --private-key-file PATH
+  it writes the entry to that new file (mode 0600) and nowhere else; the file
+  is created before anything is minted, so a bad path fails first. Otherwise
+  it prints the private key entry to stdout, but only to a terminal: when
+  stdout is not a terminal (an agent, CI, a pipe) it refuses before minting
+  unless --print-private-key is given. If the commit fails, no key is shown.
+
+  Store the entry in your secret manager right away and set it as the value
+  of the env var named after the keyset on each runtime that must read these
+  secrets. Writing secrets to the keyset needs only the public key.
+
+EXAMPLES
+  $ qfg keyset create QUONFIG_KEYSET
+
+  $ qfg keyset create QUONFIG_KEYSET_PROD --private-key-file ~/prod.key
+
+  $ qfg keyset create QUONFIG_KEYSET_PROD --workspace acme/app --json --private-key-file ~/prod.key
+```
+
+_See code: [src/commands/keyset/create.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/create.ts)_
+
+## `qfg keyset rotate abort KEYSET`
+
+Back out of a keyset rotation: remove its pending key from quonfig.json.
+
+```
+USAGE
+  $ qfg keyset rotate abort KEYSET [--json] [--interactive] [--no-color] [--verbose] [-w <value>]
+
+ARGUMENTS
+  KEYSET  the keyset whose rotation to abort, for example QUONFIG_KEYSET_PROD
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Back out of a keyset rotation: remove its pending key from quonfig.json.
+
+  The keyset must have exactly two public keys (a rotation in progress). This
+  writes ONE commit that removes the second, pending key from
+  secrets.keysets.<KEYSET>.publicKeys; the write key stays. It refuses while
+  any value in secrets/ is encrypted to the pending key (the push hook would
+  reject the commit too). Changing quonfig.json needs an admin. It never
+  prints a key.
+
+  Afterwards, remove the pending key's private entry from the keyset's env var
+  on any runtime where you already added it.
+
+EXAMPLES
+  $ qfg keyset rotate abort QUONFIG_KEYSET_PROD
+
+  $ qfg keyset rotate abort QUONFIG_KEYSET_PROD --workspace acme/app --json
+```
+
+_See code: [src/commands/keyset/rotate/abort.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/rotate/abort.ts)_
+
+## `qfg keyset rotate start KEYSET`
+
+Start rotating a keyset: add a new key next to its current one.
+
+```
+USAGE
+  $ qfg keyset rotate start KEYSET [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--print-private-key |
+    --private-key-file PATH]
+
+ARGUMENTS
+  KEYSET  the keyset to rotate, for example QUONFIG_KEYSET_PROD
+
+FLAGS
+  --print-private-key      print the private key entry even when stdout is not a terminal (a pipe, a log, an agent
+                           transcript)
+  --private-key-file=PATH  write the private key entry to this new file (mode 0600; never overwrites) instead of
+                           printing it
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Start rotating a keyset: add a new key next to its current one.
+
+  A keyset holds one key, or two while a rotation is in progress. This mints a
+  new key pair whose fingerprint differs from the current key's and writes ONE
+  commit that appends the new public key to the END of
+  secrets.keysets.<KEYSET>.publicKeys in quonfig.json, so new values are still
+  encrypted to the current (write) key. Changing quonfig.json needs an admin.
+  It refuses a keyset that does not exist and a rotation already in progress.
+
+  After the commit has landed it hands over the new private key entry once,
+  as keyset create does: --private-key-file PATH writes it to a new file
+  (mode 0600); otherwise it is printed only to a terminal, unless
+  --print-private-key is given.
+
+  Then, in this order:
+  1. Put the new private entry in the keyset's env var beside the current
+  one (comma-separated) on every runtime that reads the keyset; deploy.
+  2. Run qfg keyset rotate finish <KEYSET>.
+  To back out before finishing: qfg keyset rotate abort <KEYSET>.
+
+EXAMPLES
+  $ qfg keyset rotate start QUONFIG_KEYSET_PROD
+
+  $ qfg keyset rotate start QUONFIG_KEYSET_PROD --private-key-file ~/prod-next.key
+
+  $ qfg keyset rotate start QUONFIG_KEYSET_PROD --json --private-key-file ~/prod-next.key
+```
+
+_See code: [src/commands/keyset/rotate/start.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/rotate/start.ts)_
+
+## `qfg keyset status`
+
+Show the workspace's keysets, the keys this machine holds, and values per key.
+
+```
+USAGE
+  $ qfg keyset status [--json] [--interactive] [--no-color] [--verbose] [-w <value>]
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Show the workspace's keysets, the keys this machine holds, and values per key.
+
+  For each keyset in quonfig.json (secrets.keysets), it lists the public keys
+  by fingerprint in order; the first is the write key, which new values are
+  encrypted to. For each key it says whether this machine's env var for the
+  keyset (the env var named after the keyset, for example QUONFIG_KEYSET_PROD)
+  holds the matching private key, and how many secrets/ values are encrypted
+  to it. When the env var is unset or cannot be parsed, it says so, naming
+  the bad entry by position only.
+
+  When a keyset has more than one public key, it says "rotation in progress",
+  with the current and pending fingerprints and the next step.
+
+  Values are counted from their qf1 header (keyset and key fingerprint);
+  nothing is decrypted. It flags values on a keyset or key that quonfig.json
+  does not list, values that are not valid qf1, and values not on the write
+  key.
+
+  It never prints a private key, any part of an env var's value, or a secret
+  value, and it writes nothing.
+
+EXAMPLES
+  $ qfg keyset status
+
+  $ qfg keyset status --workspace acme/app
+
+  $ qfg keyset status --json
+```
+
+_See code: [src/commands/keyset/status.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/status.ts)_
+
 ## `qfg list`
 
 Show keys for your config/feature flags/etc.
@@ -2380,99 +2585,6 @@ EXAMPLES
 ```
 
 _See code: [src/commands/sdk-key/revoke.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/sdk-key/revoke.ts)_
-
-## `qfg secret create-keyset KEYSET`
-
-Create a keyset: mint a key pair and add its public key to quonfig.json.
-
-```
-USAGE
-  $ qfg secret create-keyset KEYSET [--json] [--interactive] [--no-color] [--verbose] [-w <value>]
-
-ARGUMENTS
-  KEYSET  the keyset name, which is also the env var that will hold its private key (QUONFIG_KEYSET...)
-
-GLOBAL FLAGS
-  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
-      --[no-]interactive   Force interactive mode
-      --json               Format output as json.
-      --no-color           Do not colorize output
-      --verbose            Verbose output
-
-DESCRIPTION
-  Create a keyset: mint a key pair and add its public key to quonfig.json.
-
-  The keyset name is also the name of the env var that holds its private key
-  on every runtime that reads its secrets. It matches
-  ^QUONFIG_KEYSET(_[A-Z0-9]+)*$, for example QUONFIG_KEYSET or
-  QUONFIG_KEYSET_PROD.
-
-  This mints a new X25519 key pair on this machine and writes ONE commit that
-  adds secrets.keysets.<KEYSET>.publicKeys = [<public key>] to quonfig.json.
-  Changing quonfig.json needs an admin of the workspace. It refuses a keyset
-  that already exists, and a quonfig.json not in the layout Quonfig writes
-  (two-space JSON), so that nothing but the new keyset changes.
-
-  Only after the commit has landed, it prints the private key entry
-  (qf1-priv-...) to stdout, once. Quonfig never stores it and the CLI does
-  not write it anywhere else, so store it in your secret manager right away
-  and set it as the value of the env var named after the keyset on each
-  runtime that must read these secrets. If the commit fails, no key is
-  printed. Writing secrets to the keyset needs only the public key.
-
-EXAMPLES
-  $ qfg secret create-keyset QUONFIG_KEYSET
-
-  $ qfg secret create-keyset QUONFIG_KEYSET_PROD --workspace acme/app
-
-  $ qfg secret create-keyset QUONFIG_KEYSET_PROD --json
-```
-
-_See code: [src/commands/secret/create-keyset.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/secret/create-keyset.ts)_
-
-## `qfg secret status`
-
-Show the workspace's keysets, the keys this machine holds, and values per key.
-
-```
-USAGE
-  $ qfg secret status [--json] [--interactive] [--no-color] [--verbose] [-w <value>]
-
-GLOBAL FLAGS
-  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
-      --[no-]interactive   Force interactive mode
-      --json               Format output as json.
-      --no-color           Do not colorize output
-      --verbose            Verbose output
-
-DESCRIPTION
-  Show the workspace's keysets, the keys this machine holds, and values per key.
-
-  For each keyset in quonfig.json (secrets.keysets), it lists the public keys
-  by fingerprint in order; the first is the write key, which new values are
-  encrypted to. For each key it says whether this machine's env var for the
-  keyset (the env var named after the keyset, for example QUONFIG_KEYSET_PROD)
-  holds the matching private key, and how many secrets/ values are encrypted
-  to it. When the env var is unset or cannot be parsed, it says so, naming
-  the bad entry by position only.
-
-  Values are counted from their qf1 header (keyset and key fingerprint);
-  nothing is decrypted. It flags values on a keyset or key that quonfig.json
-  does not list, values that are not valid qf1, and values not on the write
-  key.
-
-  It never prints a private key, any part of an env var's value, or a secret
-  value, and it writes nothing.
-
-EXAMPLES
-  $ qfg secret status
-
-  $ qfg secret status --workspace acme/app
-
-  $ qfg secret status --json
-```
-
-_See code: [src/commands/secret/status.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/secret/status.ts)_
 
 ## `qfg serve`
 

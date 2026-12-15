@@ -171,7 +171,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .do(() => {
         restore = spyStdout()
       })
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--print-private-key'])
       .it('adds the keyset in one commit, then prints the private entry once', (ctx) => {
         expect(pushes()).to.have.length(1)
         const push = pushes()[0]
@@ -211,7 +211,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
     test
       .stdout()
       .stderr()
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json', '--print-private-key'])
       .it('--json returns the keyset, fingerprint, public key, private entry and commit', (ctx) => {
         const out = JSON.parse(ctx.stdout)
         expect(Object.keys(out).sort()).to.deep.equal(['commitSha', 'fingerprint', 'keyset', 'privateKey', 'publicKey'])
@@ -246,7 +246,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
     test
       .stdout()
       .stderr()
-      .command(['secret create-keyset', 'QUONFIG_KEYSET'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET', '--print-private-key'])
       .catch((error) => {
         expect(error.message).to.contain('QUONFIG_KEYSET already exists in quonfig.json')
         expect(error.message).to.contain('qfg keyset rotate start QUONFIG_KEYSET')
@@ -277,7 +277,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
           status: 403,
         }
       })
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--print-private-key'])
       .catch((error) => {
         expect(error.message).to.match(/^Cannot create keyset: /)
         expect(error.message).to.contain('admin')
@@ -296,7 +296,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .do(() => {
         state.push = {body: {json: {message: 'boom'}}, status: 500}
       })
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--print-private-key'])
       .catch((error) => {
         expect(error.message).to.match(/^Cannot create keyset: /)
         expect(error.message).to.contain('qfg keyset status')
@@ -313,7 +313,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .do(() => {
         state.push = {body: {json: {message: 'Workspace head moved'}}, status: 409}
       })
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json', '--print-private-key'])
       .catch((error) => {
         expect(error.message).to.contain('nothing was written')
         noPrivateEntryOutside(error.message, JSON.stringify(error))
@@ -328,7 +328,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
     test
       .stdout()
       .stderr()
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json', '--print-private-key'])
       .it('--json with stdout not a terminal still warns on stderr (item 1)', (ctx) => {
         expect(ctx.stdout.match(PRIV_RE)).to.have.length(1)
         expect(ctx.stderr).to.contain('stdout is not a terminal')
@@ -339,7 +339,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .stdout()
       .stderr()
       .do(() => workspace({'quonfig.json': JSON.stringify({environments: ['production'], workspace: 'w'}, null, 4)}))
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--print-private-key'])
       .catch((error) => {
         expect(error.message).to.contain('quonfig.json is not in the layout Quonfig writes')
         expect(error.message).to.contain('nothing was written')
@@ -354,7 +354,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
     test
       .stdout()
       .stderr()
-      .command(['secret create-keyset', LONG])
+      .command(['secret create-keyset', LONG, '--print-private-key'])
       .it('the success instructions use the full env var name, never a cut one (item 3)', (ctx) => {
         expect(ctx.stdout).to.contain(`env var ${LONG} on every runtime`)
         expect(ctx.stdout).to.contain(`--keyset ${LONG}`)
@@ -381,7 +381,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
           status: 403,
         }
       })
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--print-private-key'])
       .catch((error) => {
         expect(error.message).to.match(/nothing was written\. The server refused/)
       })
@@ -393,7 +393,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .do(() => {
         server.use(http.post(`${api}/api/v1/configs/push`, () => HttpResponse.error()))
       })
-      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD'])
+      .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--print-private-key'])
       .catch((error) => {
         expect(error.message).to.match(/^Cannot create keyset: /)
         expect(error.message).to.contain('the result is unknown')
