@@ -134,12 +134,15 @@ export type SecretWriteErrorCode =
 export class SecretWriteError extends Error {
   readonly code: SecretWriteErrorCode
   readonly denials?: PushDenial[]
+  /** The server's own reason for a conflict, scrubbed like every server text here. */
+  readonly serverReason?: string
 
-  constructor(code: SecretWriteErrorCode, message: string, denials?: PushDenial[]) {
+  constructor(code: SecretWriteErrorCode, message: string, denials?: PushDenial[], serverReason?: string) {
     super(message)
     this.name = 'SecretWriteError'
     this.code = code
     if (denials) this.denials = denials
+    if (serverReason) this.serverReason = serverReason
   }
 }
 
@@ -533,6 +536,21 @@ function checkPublicKeysChange(
   if (!isDeepStrictEqual(rest, before)) describe(`it changes quonfig.json outside ${shown}.publicKeys`)
 }
 
+/** True when any string anywhere in the JSON `text` starts with `prefix` (false for text that is not JSON). */
+function holdsString(text: string, prefix: string): boolean {
+  let found = false
+  try {
+    JSON.parse(text, (_k, v) => {
+      if (typeof v === 'string' && v.startsWith(prefix)) found = true
+      return v
+    })
+  } catch {
+    return false
+  }
+
+  return found
+}
+
 const countText = (n: number) => `${n} value${n === 1 ? '' : 's'}`
 
 /**
@@ -605,8 +623,10 @@ function checkFinishMatches(
 
   const after = snapshot.documents()
   for (const d of deltas) if (d.path !== QUONFIG_JSON) after.set(d.path, d.afterJson!)
+  // Both the text and the parsed strings: a value written with JSON escapes
+  // (\u0071f1:...) is only seen parsed, an unparseable file only as text.
   const left = [...after]
-    .filter(([path, text]) => path.startsWith('secrets/') && text.includes(from))
+    .filter(([path, text]) => path.startsWith('secrets/') && (text.includes(from) || holdsString(text, from)))
     .map(([path]) => path)
   if (left.length > 0) {
     describe(
@@ -714,11 +734,21 @@ function transportError(error: unknown, check: string): SecretWriteError {
   )
 }
 
-/** Commit the changes in one `configs.push`, locked to the snapshot's HEAD. Returns the new commit sha. */
-export async function pushWorkspaceFiles(
-  input: PushWorkspaceFilesInput,
-  push?: (body: ConfigPushInput, orgSlug: string) => Promise<ConfigPushResult>,
-): Promise<{commitSha: string}> {
+/**
+ * Every check `pushWorkspaceFiles` makes before it sends (the lock, the
+ * issued message, the files, the message against the files, the push hook's
+ * validator), without sending. A dry run that passes this would not be
+ * refused locally by the real write.
+ */
+export function checkWorkspaceFiles(input: PushWorkspaceFilesInput): void {
+  prepareWrite(input)
+}
+
+function prepareWrite(input: PushWorkspaceFilesInput): {
+  deltas: ServerFileDelta[]
+  expectedSha: string
+  issued: IssuedMessage
+} {
   const expectedSha = input.snapshot.headSha
   if (typeof expectedSha !== 'string' || !SHA_RE.test(expectedSha)) {
     throw new SecretWriteError('invalid_input', 'the workspace snapshot has no HEAD sha to lock the write to')
@@ -742,6 +772,15 @@ export async function pushWorkspaceFiles(
     throw error
   }
 
+  return {deltas, expectedSha, issued}
+}
+
+/** Commit the changes in one `configs.push`, locked to the snapshot's HEAD. Returns the new commit sha. */
+export async function pushWorkspaceFiles(
+  input: PushWorkspaceFilesInput,
+  push?: (body: ConfigPushInput, orgSlug: string) => Promise<ConfigPushResult>,
+): Promise<{commitSha: string}> {
+  const {deltas, expectedSha, issued} = prepareWrite(input)
   let send = push
   if (!send) {
     const {callConfigsPush} = await import('../push/config-push-client.js')
@@ -768,6 +807,8 @@ export async function pushWorkspaceFiles(
         /workspace head moved/i.test(why)
           ? 'the workspace changed while writing; nothing was written; run the command again'
           : `the server refused the write as a conflict (HTTP 409)${why ? `: ${why}` : ''}; nothing was written`,
+        undefined,
+        why || undefined,
       )
     }
     case 'denied': {

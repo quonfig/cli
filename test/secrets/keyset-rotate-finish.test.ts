@@ -20,7 +20,13 @@ import type {ConfigPushInput} from '../../src/push/run-push.js'
 import {KeysetCommandError} from '../../src/secrets/keyset-admin.js'
 import {planRotateFinish} from '../../src/secrets/keyset-finish.js'
 import {decrypt, encrypt} from '../../src/secrets/qf1.js'
-import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../src/secrets/write-secret.js'
+import {keysetWriteFailure} from '../../src/secrets/secret-command.js'
+import {
+  SecretWriteError,
+  type SecretWriteErrorCode,
+  keysetCommitMessage,
+  pushWorkspaceFiles,
+} from '../../src/secrets/write-secret.js'
 import {quonfigJson, testKey} from './plumbing-fixtures.js'
 
 const HEAD = 'a'.repeat(40)
@@ -226,6 +232,147 @@ describe('keyset rotate finish planning (qfg-mol-5l7.3)', () => {
     expect(error.message).to.contain('secrets/x.json')
     expect(error.message).to.contain('outside its rules')
     expect(error.message).to.not.contain('qf1:')
+  })
+
+  it('counts whole-file problems as problems, apart from values, and says to fix the file', () => {
+    const value = enc(PLAIN[0])
+    const docs = new Map([
+      ['secrets/a.json', doc('a', [rule(enc(PLAIN[1], stranger))], [])],
+      ['secrets/broken.json', `{"key": "broken", "default": {"rules": [${JSON.stringify(rule(value))}]`],
+    ])
+    const error = thrown(() => planRotateFinish({documents: docs, quonfigJson: manifest()}, KS, BOTH))
+    expect(error.message).to.match(new RegExp(`^2 problems on ${KS} stop the finish, so nothing was written`))
+    expect(error.message).to.contain('secrets/broken.json is not a JSON object')
+    expect(error.message).to.contain('qfg set-default <key> --secret')
+    expect(error.message).to.contain('fix each file listed by path')
+    expect(error.message).to.not.contain('qf1:')
+  })
+
+  it('a value written with JSON escapes gets its own reason, not "outside its rules"', () => {
+    const text = doc('esc', [rule(enc(PLAIN[0]))], []).replace('"qf1:', String.raw`"\u0071f1:`)
+    expect(JSON.parse(text).default.rules[0].value.value.startsWith(`qf1:${KS}:`)).to.equal(true)
+    const error = thrown(() => planRotateFinish(workspace({esc: text}), KS, BOTH))
+    expect(error.message).to.match(/^1 problem on /)
+    expect(error.message).to.contain('secrets/esc.json writes a value with JSON escapes')
+    expect(error.message).to.not.contain('outside its rules')
+  })
+
+  it('a scope without a rules array gets its own reason', () => {
+    const text = JSON.stringify(
+      {...JSON.parse(doc('norules', [], [])), environments: [{id: 'production', rule: [rule(enc(PLAIN[0]))]}]},
+      null,
+      2,
+    )
+    const error = thrown(() => planRotateFinish(workspace({norules: text}), KS, BOTH))
+    expect(error.message).to.contain('secrets/norules.json: the production scope has no rules array')
+    expect(error.message).to.not.contain('outside its rules')
+  })
+
+  for (const path of ['secrets/readme.txt', 'secrets/nested/x.json']) {
+    it(`reports ${path} holding a value on the keyset, which cannot be rewrapped`, () => {
+      const docs = new Map([[path, doc('x', [rule(enc(PLAIN[0]))], [])]])
+      const error = thrown(() => planRotateFinish({documents: docs, quonfigJson: manifest()}, KS, BOTH))
+      expect(error.message).to.contain(`${path} is not a secret document (secrets/<key>.json)`)
+      expect(error.message).to.not.contain('qf1:')
+    })
+  }
+
+  it('ignores a file under secrets/ that is not a document and holds nothing of the keyset', () => {
+    const docs = new Map([['secrets/readme.txt', 'notes']])
+    expect(planRotateFinish({documents: docs, quonfigJson: manifest()}, KS, BOTH).files).to.have.length(1)
+  })
+})
+
+describe('keyset rotate finish: the in-memory check of every new value (qfg-mol-5l7.3)', () => {
+  let sent: ConfigPushInput[]
+  const push = async (body: ConfigPushInput) => {
+    sent.push(body)
+    return {commitSha: 'c'.repeat(40), kind: 'success' as const}
+  }
+
+  const WRONG = 'FAKE_FINISH_plain_wrong'
+  const forged = (fp: string, value: string) => value.replace(/^(qf1:[^:]+:)[^:]+:/, `$1${fp}:`)
+  const badEncrypts: Array<[string, (keyset: string, recipient: string, plaintext: string) => string]> = [
+    ['a ciphertext of another plaintext', (keyset, recipient) => encrypt({keyset, plaintext: WRONG, recipient})],
+    [
+      'a ciphertext to another key, labelled as the next key',
+      (keyset, _r, plaintext) =>
+        forged(next.fingerprint, encrypt({keyset, plaintext, recipient: stranger.publicEntry})),
+    ],
+    [
+      'a ciphertext to the old key',
+      (keyset, _r, plaintext) => encrypt({keyset, plaintext, recipient: cur.publicEntry}),
+    ],
+    [
+      'a value that also changes the document elsewhere',
+      (keyset, recipient, plaintext) => `${encrypt({keyset, plaintext, recipient})}", "injected": "x`,
+    ],
+  ]
+  for (const [label, encryptWith] of badEncrypts) {
+    it(`refuses ${label}: nothing is pushed and the error carries no value`, async () => {
+      sent = []
+      const ws = workspace({mixed: mixed()})
+      let error: unknown
+      try {
+        const plan = planRotateFinish(ws, KS, BOTH, {encrypt: encryptWith})
+        await pushWorkspaceFiles(
+          {
+            files: plan.files,
+            message: keysetCommitMessage({
+              current: cur.publicEntry,
+              keyset: KS,
+              next: next.publicEntry,
+              valuesRewrapped: plan.valuesRewrapped,
+              verb: 'rotate-finish',
+            }),
+            orgSlug: 'acme',
+            snapshot: {
+              documents: () => new Map(ws.documents),
+              headSha: HEAD,
+              readFile: (p: string) => (p === 'quonfig.json' ? ws.quonfigJson : ws.documents.get(p)),
+            },
+            workspaceId: WS,
+          },
+          push,
+        )
+      } catch (error_) {
+        error = error_
+      }
+
+      expect(error, 'the planner itself refuses').to.be.instanceOf(KeysetCommandError)
+      expect((error as Error).message).to.contain('did not check out')
+      expect((error as Error).message).to.contain('nothing was written')
+      expect((error as Error).message).to.not.match(/qf1:|FAKE_FINISH/)
+      expect(sent).to.deep.equal([])
+    })
+  }
+})
+
+describe('keyset command failures say when nothing was written (qfg-mol-5l7.3)', () => {
+  const codes: Array<[SecretWriteErrorCode, boolean]> = [
+    ['bad_request', true],
+    ['conflict', true],
+    ['denied', true],
+    ['hook_rejected', true],
+    ['invalid_input', true],
+    ['not_sent', true],
+    ['refused', true],
+    ['unauthorized', true],
+    ['server_error', false],
+    ['unknown_result', false],
+  ]
+  for (const [code, proven] of codes) {
+    it(`${code}: ${proven ? 'says' : 'does not say'} nothing was written`, () => {
+      const text = keysetWriteFailure(new SecretWriteError(code, `server said no (${code})`))
+      expect(text).to.contain(`server said no (${code})`)
+      if (proven) expect(text).to.contain('nothing was written')
+      else expect(text).to.not.contain('nothing was written')
+    })
+  }
+
+  it('does not say it twice', () => {
+    const text = keysetWriteFailure(new SecretWriteError('refused', 'no; nothing was written'))
+    expect(text.split('nothing was written')).to.have.length(2)
   })
 })
 
@@ -445,6 +592,26 @@ describe('keyset rotate finish commit (qfg-mol-5l7.3)', () => {
     ).catch((error_) => error_)
     expect(error).to.be.instanceOf(SecretWriteError)
     expect(error.message).to.contain(`still on ${KS} ${cur.fingerprint}`)
+    expect(sent).to.deep.equal([])
+  })
+
+  it('refuses when an old-key value written with JSON escapes would remain', async () => {
+    const escaped = doc('esc', [rule(enc(PLAIN[0]))], []).replace('"qf1:', String.raw`"\u0071f1:`)
+    const ws = workspace({mixed: mixed()})
+    const plan = planRotateFinish(ws, KS, BOTH)
+    const withEscaped = workspace({esc: escaped, mixed: ws.documents.get('secrets/mixed.json')!})
+    const error = await pushWorkspaceFiles(
+      {
+        files: plan.files,
+        message: message(plan.valuesRewrapped),
+        orgSlug: 'acme',
+        snapshot: snapshotOf(withEscaped),
+        workspaceId: WS,
+      },
+      push,
+    ).catch((error_) => error_)
+    expect(error).to.be.instanceOf(SecretWriteError)
+    expect(error.message).to.contain(`secrets/esc.json are still on ${KS} ${cur.fingerprint}`)
     expect(sent).to.deep.equal([])
   })
 

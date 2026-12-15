@@ -195,6 +195,20 @@ export function knownSecretFailure(error: unknown): string | undefined {
   return undefined
 }
 
+/** Writer outcomes after which the client cannot know whether the commit landed. */
+const RESULT_UNKNOWN: ReadonlySet<string> = new Set(['server_error', 'unknown_result'])
+
+/**
+ * The text for a failed keyset write (`qfg keyset create|rotate ...`): the
+ * writer's text, plus "nothing was written" for every outcome that proves
+ * it (any refusal before or by the server), never for an unknown result.
+ */
+export function keysetWriteFailure(error: SecretWriteError): string {
+  const text = writeErrorMessage(error)
+  if (RESULT_UNKNOWN.has(error.code) || /nothing was written/.test(text)) return text
+  return `${text}; nothing was written`
+}
+
 /** Push the plan's files in one commit, locked to the snapshot. Returns the new commit sha. */
 export async function pushPlan(
   plan: SecretWritePlan,

@@ -72,6 +72,38 @@ function slotsOf(doc: Record<string, unknown>): Slot[] {
 }
 
 const occurrences = (text: string, needle: string) => text.split(needle).length - 1
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+
+/** The writer's own file rule (write-secret.ts SECRET_FILE_RE). */
+const SECRET_FILE_RE = /^secrets\/[^/\\]+\.json$/
+
+/**
+ * Why the old-key values in a document's text are not exactly its rule
+ * values on the old key, as precisely as can be told cheaply.
+ */
+function textMismatch(m: {
+  doc: Record<string, unknown>
+  inText: number
+  path: string
+  slotsToRewrap: number
+  where: string
+}): string {
+  if (m.inText < m.slotsToRewrap) {
+    return `${m.path} writes a value with JSON escapes (such as \\u0071), which qfg cannot re-encrypt in place; rewrite it without escapes`
+  }
+
+  const noRules = [
+    ...(isPlainObject(m.doc.default) && Array.isArray(m.doc.default.rules) ? [] : ['default']),
+    ...(Array.isArray(m.doc.environments) ? m.doc.environments : [])
+      .filter((e: unknown) => !(isPlainObject(e) && Array.isArray(e.rules)))
+      .map((e: unknown) => (isPlainObject(e) && typeof e.id === 'string' ? e.id : '(no id)')),
+  ]
+  if (noRules.length > 0) {
+    return `${m.path}: the ${noRules.join(', ')} scope has no rules array, so a value on ${m.where} in it cannot be re-encrypted`
+  }
+
+  return `${m.path} holds a value on ${m.where} outside its rules`
+}
 
 /** Which of the two fingerprints this machine's env var for `name` does not hold. Never its content. */
 function checkHeld(name: string, env: EnvLookup, plan: ReturnType<typeof planRotateFinishManifest>): void {
@@ -115,19 +147,40 @@ function checkHeld(name: string, env: EnvLookup, plan: ReturnType<typeof planRot
 }
 
 /** Plan the finish. Throws KeysetCommandError (names, fingerprints, locations and reason classes only). */
-export function planRotateFinish(input: RotateFinishInput, name: string, env: EnvLookup): RotateFinishPlan {
+/** Test seam: replaces the encryption to the next key (the in-memory check must catch a bad one). */
+export type RotateFinishSeams = {encrypt?: (keyset: string, recipient: string, plaintext: string) => string}
+
+export function planRotateFinish(
+  input: RotateFinishInput,
+  name: string,
+  env: EnvLookup,
+  seams: RotateFinishSeams = {},
+): RotateFinishPlan {
   const manifest = planRotateFinishManifest(input.quonfigJson, name)
   checkHeld(name, env, manifest)
   const shown = shownKeysetName(name)
   const keysetPrefix = `qf1:${name}:`
   const oldPrefix = `${keysetPrefix}${manifest.currentFingerprint}:`
   const newPrefix = `${keysetPrefix}${manifest.nextFingerprint}:`
+  const encryptToNext = seams.encrypt ?? manifest.nextFormat.encrypt
+  /** Values that cannot be re-encrypted (`<key> <scope> rule <n>: <reason>`), and whole files (`secrets/...`). */
   const failures: string[] = []
+  const fileProblems: string[] = []
   const rewritten: Array<{afterJson: string; path: string}> = []
   let valuesRewrapped = 0
 
   for (const path of [...input.documents.keys()].filter((p) => p.startsWith('secrets/')).sort()) {
     const text = input.documents.get(path)!
+    // Only secrets/<key>.json is a document the writer accepts; anything else
+    // holding a value of the keyset cannot be rewrapped.
+    if (!SECRET_FILE_RE.test(path)) {
+      if (text.includes(keysetPrefix)) {
+        fileProblems.push(`${path} is not a secret document (secrets/<key>.json), so its values cannot be re-encrypted`)
+      }
+
+      continue
+    }
+
     const key = path.slice('secrets/'.length).replace(/\.json$/, '')
     let doc: unknown
     try {
@@ -137,7 +190,7 @@ export function planRotateFinish(input: RotateFinishInput, name: string, env: En
     }
 
     if (!isPlainObject(doc)) {
-      if (text.includes(keysetPrefix)) failures.push(`${path} is not a JSON object, so its values cannot be read`)
+      if (text.includes(keysetPrefix)) fileProblems.push(`${path} is not a JSON object, so its values cannot be read`)
       continue
     }
 
@@ -176,8 +229,11 @@ export function planRotateFinish(input: RotateFinishInput, name: string, env: En
     // above, quoted exactly as JSON writes it; otherwise the text replacement
     // below could miss one or change something that is not a value.
     if (failures.length > failedBefore) continue
-    if (occurrences(text, `"${oldPrefix}`) !== slotsToRewrap) {
-      failures.push(`${path} holds a value on ${shown} ${manifest.currentFingerprint} outside its rules`)
+    const inText = occurrences(text, `"${oldPrefix}`)
+    if (inText !== slotsToRewrap) {
+      fileProblems.push(
+        textMismatch({doc, inText, path, slotsToRewrap, where: `${shown} ${manifest.currentFingerprint}`}),
+      )
       continue
     }
 
@@ -188,7 +244,7 @@ export function planRotateFinish(input: RotateFinishInput, name: string, env: En
       after = after
         .split(`"${old}"`)
         .map((part, i, parts) =>
-          i === parts.length - 1 ? part : `${part}"${manifest.nextFormat.encrypt(name, manifest.next, plaintext)}"`,
+          i === parts.length - 1 ? part : `${part}"${encryptToNext(name, manifest.next, plaintext)}"`,
         )
         .join('')
     }
@@ -198,11 +254,16 @@ export function planRotateFinish(input: RotateFinishInput, name: string, env: En
     valuesRewrapped += slotsToRewrap
   }
 
-  if (failures.length > 0) {
+  const problems = failures.length + fileProblems.length
+  if (problems > 0) {
+    const advice = [
+      ...(failures.length > 0 ? ['set each value listed by key again (qfg set-default <key> --secret)'] : []),
+      ...(fileProblems.length > 0 ? ['fix each file listed by path'] : []),
+    ]
     throw new KeysetCommandError(
-      `${failures.length === 1 ? '1 value' : `${failures.length} values`} on ${shown} cannot be re-encrypted, ` +
-        `so nothing was written:\n${failures.map((f) => `  ${f}`).join('\n')}\n` +
-        'Fix or set each again (qfg set-default <key> --secret), then run the command again',
+      `${problems === 1 ? '1 problem' : `${problems} problems`} on ${shown} stop the finish, so nothing was written:\n` +
+        `${[...failures, ...fileProblems].map((f) => `  ${f}`).join('\n')}\n` +
+        `${sentence(advice.join('; '))}, then run the command again`,
     )
   }
 
