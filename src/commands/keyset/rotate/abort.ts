@@ -7,6 +7,7 @@ import {KeysetCommandError, checkNewKeysetName, planRotateAbort} from '../../../
 import {secretStatus} from '../../../secrets/keyset-status.js'
 import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../../secrets/secret-command.js'
 import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../../secrets/write-secret.js'
+import {shownKeysetName} from '../../../secrets/qf1.js'
 import {checkmark} from '../../../util/color.js'
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
@@ -51,7 +52,8 @@ on any runtime where you already added it.`
       throw error
     }
 
-    const fail = `Cannot abort the rotation of ${name}`
+    // Error texts cut a long name (spec decision 40); instructions to copy keep it whole.
+    const fail = `Cannot abort the rotation of ${shownKeysetName(name)}`
     let target: Awaited<ReturnType<typeof openCommandSnapshot>>
     try {
       target = await openCommandSnapshot(this, flags.workspace ?? flags.profile)

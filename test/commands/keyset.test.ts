@@ -576,6 +576,24 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       })
   })
 
+  describe('long keyset names', () => {
+    const LONG = `QUONFIG_KEYSET_${'A'.repeat(100)}`
+    for (const cmd of ['keyset rotate start', 'keyset rotate abort']) {
+      test
+        .stdout()
+        .stderr()
+        .do(() => terminal())
+        .command([cmd, LONG])
+        .catch((error) => {
+          expect(error.message).to.contain(`${LONG.slice(0, 64)}...`)
+          expect(error.message.split(':')[0]).to.not.contain(LONG)
+        })
+        .it(`${cmd}: the error prefix cuts a long name to 64 characters`, () => {
+          expect(pushes()).to.deep.equal([])
+        })
+    }
+  })
+
   describe('keyset rotate abort', () => {
     for (const json of [false, true]) {
       test

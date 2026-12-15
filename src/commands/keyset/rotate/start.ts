@@ -16,6 +16,7 @@ import {
 } from '../../../secrets/private-entry-output.js'
 import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../../secrets/secret-command.js'
 import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../../secrets/write-secret.js'
+import {shownKeysetName} from '../../../secrets/qf1.js'
 import {checkmark} from '../../../util/color.js'
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
@@ -69,7 +70,8 @@ To back out before finishing: qfg keyset rotate abort <KEYSET>.`
       throw error
     }
 
-    const fail = `Cannot start rotating ${name}`
+    // Error texts cut a long name (spec decision 40); instructions to copy keep it whole.
+    const fail = `Cannot start rotating ${shownKeysetName(name)}`
     // Where the private entry will go, decided (and a key file created) before anything is minted or sent.
     let handover: PrivateEntryHandover
     try {
