@@ -46,6 +46,9 @@ describe('chooseKeyset (plan 3.2, qfg-mol-hle)', () => {
       const err = await errorOf(chooseKeyset({flagKeyset, interactive: true, keysets: [], prompt: noPrompt}))
       expect(err.code).to.equal('no_keysets')
       expect(err.message).to.include('This workspace has no keysets')
+      // qfg-mol-5l7.2: the command exists now, under its new name.
+      expect(err.message).to.include('qfg keyset create')
+      expect(err.message).to.not.include('create-keyset')
     }
   })
 

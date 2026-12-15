@@ -291,7 +291,45 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
   it('no keysets: says how to create one', () => {
     const text = formatSecretStatus(secretStatus({documents: new Map(), quonfigJson: quonfigJson()}, {}))
     expect(text).to.contain('No keysets in quonfig.json')
-    expect(text).to.contain('qfg secret create-keyset QUONFIG_KEYSET')
+    expect(text).to.contain('qfg keyset create QUONFIG_KEYSET')
+    expect(text).to.not.contain('create-keyset')
+  })
+
+  describe('rotation in progress (qfg-mol-5l7.2)', () => {
+    it('a keyset with two public keys reports the current and pending fingerprints (JSON additive)', () => {
+      const report = secretStatus({documents: documents(), quonfigJson: MANIFEST}, ENV_ALL)
+      expect(report.keysets[0].rotation).to.equal(null)
+      expect(report.keysets[1].rotation).to.deep.equal({current: prodNew.fingerprint, pending: [prodOld.fingerprint]})
+    })
+
+    it('text: "rotation in progress", both fingerprints and the exact next steps', () => {
+      const text = formatSecretStatus(secretStatus({documents: documents(), quonfigJson: MANIFEST}, ENV_ALL))
+      expect(text).to.contain(
+        `rotation in progress: write key ${prodNew.fingerprint}, pending key ${prodOld.fingerprint}`,
+      )
+      expect(text).to.contain('beside the current one')
+      expect(text).to.contain('qfg keyset rotate finish QUONFIG_KEYSET_PROD')
+      expect(text).to.contain('qfg keyset rotate abort QUONFIG_KEYSET_PROD')
+      // One block per keyset: QUONFIG_KEYSET has one key and no rotation.
+      const devBlock = text.split('\n\n')[0]
+      expect(devBlock).to.not.contain('rotation')
+      noLeaks(text)
+    })
+
+    it('three or more keys (a hand edit) say to bring the list back to two by hand', () => {
+      const manifest = quonfigJson({
+        QUONFIG_KEYSET_PROD: {publicKeys: [prodNew.publicEntry, prodOld.publicEntry, stray.publicEntry]},
+      })
+      const report = secretStatus({documents: new Map(), quonfigJson: manifest}, {})
+      expect(report.keysets[0].rotation).to.deep.equal({
+        current: prodNew.fingerprint,
+        pending: [prodOld.fingerprint, stray.fingerprint],
+      })
+      const text = formatSecretStatus(report)
+      expect(text).to.contain('rotation in progress')
+      expect(text).to.contain('3 public keys')
+      expect(text).to.contain('by hand')
+    })
   })
 
   it('reports quonfig.json problems the push hook would report', () => {

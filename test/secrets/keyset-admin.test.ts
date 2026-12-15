@@ -120,12 +120,13 @@ describe('create-keyset planning (qfg-mol-5l7.1)', () => {
       }
     })
 
-    it('refuses a keyset that already exists, pointing at add-key', () => {
+    it('refuses a keyset that already exists, pointing at keyset rotate start', () => {
       const before = quonfigJson({QUONFIG_KEYSET_PROD: {publicKeys: [existing.publicEntry]}})
       const error = thrown(() => addKeysetToManifest(before, 'QUONFIG_KEYSET_PROD', fresh.publicEntry))
       expect(error).to.be.instanceOf(KeysetCommandError)
       expect(error.message).to.contain('QUONFIG_KEYSET_PROD already exists in quonfig.json')
-      expect(error.message).to.contain('qfg secret add-key')
+      expect(error.message).to.contain('qfg keyset rotate start QUONFIG_KEYSET_PROD')
+      expect(error.message).to.not.contain('add-key')
       expect(error.message).to.not.contain(fresh.publicEntry)
     })
 
@@ -304,7 +305,7 @@ describe('create-keyset planning (qfg-mol-5l7.1)', () => {
       expect(sent).to.deep.equal([])
     })
 
-    it('an unknown result points at qfg secret status', async () => {
+    it('an unknown result points at qfg keyset status', async () => {
       const afterJson = addKeysetToManifest(before, 'QUONFIG_KEYSET_PROD', fresh.publicEntry)
       const error = await failure(
         pushWorkspaceFiles(
@@ -321,7 +322,7 @@ describe('create-keyset planning (qfg-mol-5l7.1)', () => {
         ),
       )
       expect(error.code).to.equal('unknown_result')
-      expect(error.message).to.contain('qfg secret status')
+      expect(error.message).to.contain('qfg keyset status')
     })
   })
 })
