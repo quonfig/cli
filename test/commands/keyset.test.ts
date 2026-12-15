@@ -162,7 +162,10 @@ const ADMIN_DENIAL = {
 }
 
 const oneKey = () => ({
-  'quonfig.json': quonfigJson({QUONFIG_KEYSET: {publicKeys: [dev.publicEntry]}, [KS]: {publicKeys: [current.publicEntry]}}),
+  'quonfig.json': quonfigJson({
+    QUONFIG_KEYSET: {publicKeys: [dev.publicEntry]},
+    [KS]: {publicKeys: [current.publicEntry]},
+  }),
 })
 const twoKeys = (extra: Record<string, string> = {}) => ({
   'quonfig.json': quonfigJson({
@@ -286,7 +289,13 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       test
         .stdout()
         .stderr()
-        .command(['keyset create', 'QUONFIG_KEYSET_STAGING', '--private-key-file', keyFile, ...(json ? ['--json'] : [])])
+        .command([
+          'keyset create',
+          'QUONFIG_KEYSET_STAGING',
+          '--private-key-file',
+          keyFile,
+          ...(json ? ['--json'] : []),
+        ])
         .it(`--private-key-file: the entry is in the file (0600) and nowhere else${json ? ' (--json)' : ''}`, (ctx) => {
           expect(pushes()).to.have.length(1)
           const content = fs.readFileSync(keyFile, 'utf8')
@@ -389,14 +398,17 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
         .stdout()
         .stderr()
         .command(['secret create-keyset', 'QUONFIG_KEYSET_STAGING', '--print-private-key', ...(json ? ['--json'] : [])])
-        .it(`secret create-keyset still works, with one deprecation line on stderr${json ? ' (--json)' : ''}`, (ctx) => {
-          expect(pushes()).to.have.length(1)
-          const lines = ctx.stderr.split('\n').filter((l) => /deprecated/i.test(l))
-          expect(lines).to.deep.equal([
-            'Warning: "qfg secret create-keyset" is deprecated; use "qfg keyset create" instead.',
-          ])
-          if (json) expect(JSON.parse(ctx.stdout).keyset).to.equal('QUONFIG_KEYSET_STAGING')
-        })
+        .it(
+          `secret create-keyset still works, with one deprecation line on stderr${json ? ' (--json)' : ''}`,
+          (ctx) => {
+            expect(pushes()).to.have.length(1)
+            const lines = ctx.stderr.split('\n').filter((l) => /deprecated/i.test(l))
+            expect(lines).to.deep.equal([
+              'Warning: "qfg secret create-keyset" is deprecated; use "qfg keyset create" instead.',
+            ])
+            if (json) expect(JSON.parse(ctx.stdout).keyset).to.equal('QUONFIG_KEYSET_STAGING')
+          },
+        )
 
       test
         .stdout()
@@ -750,4 +762,3 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       })
   })
 })
-

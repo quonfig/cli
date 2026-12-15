@@ -17,7 +17,10 @@ const ADMIN_ONLY =
 
 export default class KeysetRotateAbort extends APICommand {
   static args = {
-    keyset: Args.string({description: 'the keyset whose rotation to abort, for example QUONFIG_KEYSET_PROD', required: true}),
+    keyset: Args.string({
+      description: 'the keyset whose rotation to abort, for example QUONFIG_KEYSET_PROD',
+      required: true,
+    }),
   }
 
   static description = `Back out of a keyset rotation: remove its pending key from quonfig.json.
@@ -89,7 +92,12 @@ on any runtime where you already added it.`
 
       ;({commitSha} = await pushWorkspaceFiles({
         files: [{afterJson: plan.afterJson, path: 'quonfig.json'}],
-        message: keysetCommitMessage({current: plan.current, keyset: name, pending: plan.pending, verb: 'rotate-abort'}),
+        message: keysetCommitMessage({
+          current: plan.current,
+          keyset: name,
+          pending: plan.pending,
+          verb: 'rotate-abort',
+        }),
         orgSlug: target.orgSlug,
         snapshot: target.snapshot,
         workspaceId: target.workspaceId,

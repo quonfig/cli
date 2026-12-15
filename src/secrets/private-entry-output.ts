@@ -33,13 +33,11 @@ export class PrivateEntryOutputError extends Error {
 export const PRIVATE_ENTRY_FLAGS = {
   'print-private-key': Flags.boolean({
     default: false,
-    description:
-      'print the private key entry even when stdout is not a terminal (a pipe, a log, an agent transcript)',
+    description: 'print the private key entry even when stdout is not a terminal (a pipe, a log, an agent transcript)',
     exclusive: ['private-key-file'],
   }),
   'private-key-file': Flags.string({
-    description:
-      'write the private key entry to this new file (mode 0600; never overwrites) instead of printing it',
+    description: 'write the private key entry to this new file (mode 0600; never overwrites) instead of printing it',
     exclusive: ['print-private-key'],
     helpValue: 'PATH',
   }),

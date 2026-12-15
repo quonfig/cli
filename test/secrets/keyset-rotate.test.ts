@@ -51,7 +51,8 @@ async function failure(p: Promise<unknown>): Promise<SecretWriteError> {
   return expect.fail('expected a SecretWriteError')
 }
 
-const oneKey = () => quonfigJson({QUONFIG_KEYSET: {publicKeys: [other.publicEntry]}, [KS]: {publicKeys: [a.publicEntry]}})
+const oneKey = () =>
+  quonfigJson({QUONFIG_KEYSET: {publicKeys: [other.publicEntry]}, [KS]: {publicKeys: [a.publicEntry]}})
 const twoKeys = () =>
   quonfigJson({QUONFIG_KEYSET: {publicKeys: [other.publicEntry]}, [KS]: {publicKeys: [a.publicEntry, b.publicEntry]}})
 
@@ -92,7 +93,11 @@ describe('keyset rotate planning (qfg-mol-5l7.2)', () => {
     for (const [label, keyset, why] of [
       ['an empty publicKeys', {publicKeys: []}, 'is not a non-empty list'],
       ['no publicKeys', {}, 'is not a non-empty list'],
-      ['a write key of a format this qfg does not know', {publicKeys: ['qf2-pub-abc']}, 'format this qfg does not know'],
+      [
+        'a write key of a format this qfg does not know',
+        {publicKeys: ['qf2-pub-abc']},
+        'format this qfg does not know',
+      ],
       ['an invalid write key', {publicKeys: [`qf1-pub-${'A'.repeat(42)}`]}, 'publicKeys[0]'],
     ] as const) {
       it(`refuses ${label}`, () => {
@@ -211,7 +216,13 @@ describe('keyset rotate commits (qfg-mol-5l7.2)', () => {
     const before = oneKey()
     const afterJson = appendPendingKey(before, KS, b.publicEntry)
     await pushWorkspaceFiles(
-      {files: [{afterJson, path: 'quonfig.json'}], message: startMessage(), orgSlug: 'acme', snapshot: snapshotOf(before), workspaceId: WS},
+      {
+        files: [{afterJson, path: 'quonfig.json'}],
+        message: startMessage(),
+        orgSlug: 'acme',
+        snapshot: snapshotOf(before),
+        workspaceId: WS,
+      },
       push,
     )
     expect(sent).to.have.length(1)
@@ -224,7 +235,13 @@ describe('keyset rotate commits (qfg-mol-5l7.2)', () => {
     const before = twoKeys()
     const {afterJson} = planRotateAbort(before, KS)
     await pushWorkspaceFiles(
-      {files: [{afterJson, path: 'quonfig.json'}], message: abortMessage(), orgSlug: 'acme', snapshot: snapshotOf(before), workspaceId: WS},
+      {
+        files: [{afterJson, path: 'quonfig.json'}],
+        message: abortMessage(),
+        orgSlug: 'acme',
+        snapshot: snapshotOf(before),
+        workspaceId: WS,
+      },
       push,
     )
     expect(sent).to.have.length(1)
@@ -233,28 +250,56 @@ describe('keyset rotate commits (qfg-mol-5l7.2)', () => {
 
   type Mutation = (d: any) => void
   const startCases: Array<[string, string, Mutation]> = [
-    ['the pending key first (it would become the write key)', oneKey(), (d) => {
-      d.secrets.keysets[KS].publicKeys = [b.publicEntry, a.publicEntry]
-    }],
-    ['another pending key than the message names', oneKey(), (d) => {
-      d.secrets.keysets[KS].publicKeys = [a.publicEntry, other.publicEntry]
-    }],
-    ['the write key replaced', oneKey(), (d) => {
-      d.secrets.keysets[KS].publicKeys = [other.publicEntry, b.publicEntry]
-    }],
+    [
+      'the pending key first (it would become the write key)',
+      oneKey(),
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = [b.publicEntry, a.publicEntry]
+      },
+    ],
+    [
+      'another pending key than the message names',
+      oneKey(),
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = [a.publicEntry, other.publicEntry]
+      },
+    ],
+    [
+      'the write key replaced',
+      oneKey(),
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = [other.publicEntry, b.publicEntry]
+      },
+    ],
     ['three keys', oneKey(), (d) => d.secrets.keysets[KS].publicKeys.push(other.publicEntry)],
-    ['no change to publicKeys', oneKey(), (d) => {
-      d.secrets.keysets[KS].publicKeys = [a.publicEntry]
-    }],
-    ['an extra member on the keyset', oneKey(), (d) => {
-      d.secrets.keysets[KS].note = 'x'
-    }],
-    ['a change to another keyset', oneKey(), (d) => {
-      d.secrets.keysets.QUONFIG_KEYSET.publicKeys = [b.publicEntry]
-    }],
-    ['a change outside secrets', oneKey(), (d) => {
-      d.environments = ['production']
-    }],
+    [
+      'no change to publicKeys',
+      oneKey(),
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = [a.publicEntry]
+      },
+    ],
+    [
+      'an extra member on the keyset',
+      oneKey(),
+      (d) => {
+        d.secrets.keysets[KS].note = 'x'
+      },
+    ],
+    [
+      'a change to another keyset',
+      oneKey(),
+      (d) => {
+        d.secrets.keysets.QUONFIG_KEYSET.publicKeys = [b.publicEntry]
+      },
+    ],
+    [
+      'a change outside secrets',
+      oneKey(),
+      (d) => {
+        d.environments = ['production']
+      },
+    ],
     ['the keyset removed', oneKey(), (d) => delete d.secrets.keysets[KS]],
   ]
   for (const [label, before, mutate] of startCases) {
@@ -299,25 +344,43 @@ describe('keyset rotate commits (qfg-mol-5l7.2)', () => {
   })
 
   const abortCases: Array<[string, Mutation]> = [
-    ['the write key removed instead', (d) => {
-      d.secrets.keysets[KS].publicKeys = [b.publicEntry]
-    }],
-    ['both keys removed', (d) => {
-      d.secrets.keysets[KS].publicKeys = []
-    }],
-    ['no change to publicKeys', (d) => {
-      d.secrets.keysets[KS].publicKeys = [a.publicEntry, b.publicEntry]
-    }],
-    ['another key put in', (d) => {
-      d.secrets.keysets[KS].publicKeys = [other.publicEntry]
-    }],
-    ['an extra member on the keyset', (d) => {
-      d.secrets.keysets[KS].note = 'x'
-    }],
+    [
+      'the write key removed instead',
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = [b.publicEntry]
+      },
+    ],
+    [
+      'both keys removed',
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = []
+      },
+    ],
+    [
+      'no change to publicKeys',
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = [a.publicEntry, b.publicEntry]
+      },
+    ],
+    [
+      'another key put in',
+      (d) => {
+        d.secrets.keysets[KS].publicKeys = [other.publicEntry]
+      },
+    ],
+    [
+      'an extra member on the keyset',
+      (d) => {
+        d.secrets.keysets[KS].note = 'x'
+      },
+    ],
     ['a change to another keyset', (d) => delete d.secrets.keysets.QUONFIG_KEYSET],
-    ['a change outside secrets', (d) => {
-      d.workspace = 'other'
-    }],
+    [
+      'a change outside secrets',
+      (d) => {
+        d.workspace = 'other'
+      },
+    ],
   ]
   for (const [label, mutate] of abortCases) {
     it(`rotate abort refuses a write with ${label}`, async () => {
@@ -345,7 +408,13 @@ describe('keyset rotate commits (qfg-mol-5l7.2)', () => {
     const before = oneKey()
     const error = await failure(
       pushWorkspaceFiles(
-        {files: [{afterJson: before, path: 'quonfig.json'}], message: abortMessage(), orgSlug: 'acme', snapshot: snapshotOf(before), workspaceId: WS},
+        {
+          files: [{afterJson: before, path: 'quonfig.json'}],
+          message: abortMessage(),
+          orgSlug: 'acme',
+          snapshot: snapshotOf(before),
+          workspaceId: WS,
+        },
         push,
       ),
     )

@@ -463,12 +463,16 @@ function checkRotateMatches(issued: RotateIssued, deltas: ServerFileDelta[]): vo
       : undefined
   const shown = shownKeysetName(issued.keyset)
   if (!isDeepStrictEqual(keysetOf(before)?.publicKeys, wantBefore)) {
-    describe(`${shown} in the workspace does not have exactly the ${wantBefore.length === 1 ? 'one key' : 'two keys'} it names`)
+    describe(
+      `${shown} in the workspace does not have exactly the ${wantBefore.length === 1 ? 'one key' : 'two keys'} it names`,
+    )
   }
 
   const afterKeyset = keysetOf(after)
   if (!isDeepStrictEqual(afterKeyset?.publicKeys, wantAfter)) {
-    describe(`quonfig.json does not leave ${shown} with exactly the ${wantAfter.length === 1 ? 'one key' : 'two keys'} it names`)
+    describe(
+      `quonfig.json does not leave ${shown} with exactly the ${wantAfter.length === 1 ? 'one key' : 'two keys'} it names`,
+    )
   }
 
   // Put the old list back: what is left must be the old file.

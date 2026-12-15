@@ -3,7 +3,12 @@ import {Args} from '@oclif/core'
 import type {JsonObj} from '../../../result.js'
 
 import {APICommand} from '../../../index.js'
-import {KeysetCommandError, appendPendingKey, checkNewKeysetName, planRotateStart} from '../../../secrets/keyset-admin.js'
+import {
+  KeysetCommandError,
+  appendPendingKey,
+  checkNewKeysetName,
+  planRotateStart,
+} from '../../../secrets/keyset-admin.js'
 import {
   HandoverFailedError,
   PIPE_WARNING,

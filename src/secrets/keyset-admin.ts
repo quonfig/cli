@@ -130,7 +130,9 @@ function existingPublicKeys(manifest: Manifest, name: string): string[] {
 
   const publicKeys = isPlainObject(keyset) ? keyset.publicKeys : undefined
   if (!Array.isArray(publicKeys) || publicKeys.length === 0) {
-    throw new KeysetCommandError(`quonfig.json secrets.keysets.${shown}.publicKeys is not a non-empty list; fix it first`)
+    throw new KeysetCommandError(
+      `quonfig.json secrets.keysets.${shown}.publicKeys is not a non-empty list; fix it first`,
+    )
   }
 
   if (publicKeys.length > MAX_KEYS) {
