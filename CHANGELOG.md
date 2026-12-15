@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.1 - 2026-12-15
+
+- **deps: `@quonfig/node` upgraded from 1.10 to 3.0.** No command changes behavior: qfg uses only the SDK's untyped `get()` and raw reads, and `qfg run` still decrypts secrets itself. The cli now evaluates with the same SDK version customers run.
+- **docs: the bundled agent skill is synced to skills v1.3.2.** Its Node page now says typed getters take a default (`getNumber(key, contexts?, default?)`), as they have since `@quonfig/node` 2.0, and it picks up v1.3.1's rollout and log-level notes.
+
 ## 0.16.0 - 2026-12-10
 
 - **feat(secrets): a keyset env var may hold a private key of a newer secret format.** An entry such as `qf2-priv-...` (any `qfN-priv-` with N of 2 or more) in `QUONFIG_KEYSET`, `QUONFIG_KEYSET_PROD`, ... is skipped instead of failing the whole keyset. qfg prints one warning to stderr naming the keyset, the entry's position and its version (never the key), and `qfg secret status` shows it as `entry N is a future-version key (qf2), ignored`. A keyset that holds only such entries reads as holding no qf1 keys, so a qf1 value on it fails with "key not held", not "keyset invalid". Every other bad entry (a malformed `qf1-priv-`, `qf0-priv-`, upper case, a public key, whitespace inside, `;` separators) still makes the keyset invalid. This is the first qfg release that is safe to run with a qf2 key in a keyset env var. (qfg-0wbpl.2)
