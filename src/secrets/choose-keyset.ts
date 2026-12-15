@@ -63,7 +63,7 @@ export class KeysetChoiceError extends Error {
 
 const NO_KEYSETS =
   'This workspace has no keysets. An admin adds one to quonfig.json ' +
-  '(secrets.keysets.<QUONFIG_KEYSET_NAME>.publicKeys) or with `qfg secret create-keyset` (coming).'
+  '(secrets.keysets.<QUONFIG_KEYSET_NAME>.publicKeys) or with `qfg keyset create`.'
 
 function writable(
   keysets: readonly WorkspaceKeyset[],
