@@ -1,0 +1,192 @@
+import {Args, Flags} from '@oclif/core'
+
+import type {JsonObj} from '../../../result.js'
+
+import {APICommand} from '../../../index.js'
+import {KeysetCommandError, checkNewKeysetName} from '../../../secrets/keyset-admin.js'
+import {type RotateFinishPlan, planRotateFinish} from '../../../secrets/keyset-finish.js'
+import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../../secrets/secret-command.js'
+import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../../secrets/write-secret.js'
+import {shownKeysetName} from '../../../secrets/qf1.js'
+import {checkmark} from '../../../util/color.js'
+
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+const ADMIN_ONLY =
+  'rotating a keyset changes quonfig.json, which needs an admin (the workspace.environments.manage permission)'
+
+export default class KeysetRotateFinish extends APICommand {
+  static args = {
+    keyset: Args.string({
+      description: 'the keyset whose rotation to finish, for example QUONFIG_KEYSET_PROD',
+      required: true,
+    }),
+  }
+
+  static description = `Finish a keyset rotation: move every value to the new key and drop the old one.
+
+The keyset must have exactly two public keys (started with keyset rotate
+start), and this machine's env var for the keyset must hold the private
+entries of BOTH; it refuses otherwise, naming the fingerprint it lacks.
+
+It decrypts every value in secrets/ on the old key (default and environment
+rules, targeting and fallback), re-encrypts each to the new key with a fresh
+ephemeral key, checks that each new value decrypts to the same plaintext,
+and sets publicKeys to exactly [new key]. Values on other keysets, and
+values already on the new key, are untouched; so is every other byte of
+each document. If any value on the keyset cannot be decrypted it stops and
+lists them (key, scope, rule and reason only).
+
+Without --apply this is a dry run: it does all of that in memory, reports
+what would change, and writes nothing. With --apply it writes ONE commit
+(needs an admin). No secret's value changes, only the key it is encrypted
+to. It never prints a key or a value.
+
+Before applying, every runtime that reads the keyset must hold both private
+entries. After it, drop the old entry only as the success text describes.
+To undo while the old entry is still held: git revert the commit.`
+
+  static examples = [
+    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD',
+    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --apply',
+    '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD --apply --json',
+  ]
+
+  static flags = {
+    apply: Flags.boolean({
+      default: false,
+      description: 'write the commit; without it, only report what would change',
+    }),
+  }
+
+  static writesHostedWorkspace = true
+
+  public async run(): Promise<JsonObj | void> {
+    const {args, flags} = await this.parse(KeysetRotateFinish)
+    let name: string
+    try {
+      name = checkNewKeysetName(args.keyset)
+    } catch (error) {
+      if (error instanceof KeysetCommandError) {
+        return this.err(`Cannot finish the rotation: ${error.message}; nothing was written`)
+      }
+
+      throw error
+    }
+
+    // Error texts cut a long name (spec decision 40); instructions to copy keep it whole.
+    const fail = `Cannot finish the rotation of ${shownKeysetName(name)}`
+    let target: Awaited<ReturnType<typeof openCommandSnapshot>>
+    try {
+      target = await openCommandSnapshot(this, flags.workspace ?? flags.profile)
+    } catch (error) {
+      const failure = knownSecretFailure(error)
+      if (failure !== undefined) return this.err(`${fail}: ${failure}`)
+      this.verboseLog('secrets', `could not open the workspace snapshot: ${String(error)}`)
+      return this.err(
+        `${fail}: the workspace snapshot could not be opened; nothing was written (run with --verbose for the cause)`,
+      )
+    }
+
+    let plan: RotateFinishPlan
+    let commitSha: null | string = null
+    try {
+      // The command reads its own environment and passes it in (src/secrets reads no global state).
+      plan = planRotateFinish(
+        {documents: target.snapshot.documents(), quonfigJson: target.snapshot.readFile('quonfig.json')},
+        name,
+        process.env,
+      )
+      if (flags.apply) {
+        ;({commitSha} = await pushWorkspaceFiles({
+          files: plan.files,
+          message: keysetCommitMessage({
+            current: plan.current,
+            keyset: name,
+            next: plan.next,
+            valuesRewrapped: plan.valuesRewrapped,
+            verb: 'rotate-finish',
+          }),
+          orgSlug: target.orgSlug,
+          snapshot: target.snapshot,
+          workspaceId: target.workspaceId,
+        }))
+      }
+    } catch (error) {
+      return this.err(`${fail}: ${this.failureText(error, name)}`)
+    } finally {
+      await cleanupQuietly(this, target.snapshot)
+    }
+
+    const json = {
+      commitSha,
+      dryRun: !flags.apply,
+      filesChanged: plan.filesChanged,
+      keyset: name,
+      newFingerprint: plan.nextFingerprint,
+      oldFingerprint: plan.currentFingerprint,
+      valuesRewrapped: plan.valuesRewrapped,
+    }
+    const shown = name
+    const where = this.workspaceLabel ? ` in ${this.workspaceLabel}` : ''
+    const counts = `${plural(plan.valuesRewrapped, 'value')} in ${plural(plan.filesChanged, 'secret')}`
+    if (commitSha === null) {
+      const text = [
+        `Dry run: finishing the rotation of ${shown}${where} would re-encrypt ${counts}`,
+        `from key ${plan.currentFingerprint} to key ${plan.nextFingerprint}, and leave ${plan.nextFingerprint} as its only key.`,
+        'Every value was decrypted and re-encrypted in memory and checked; nothing was written.',
+        '',
+        `Before applying, every runtime that reads ${shown} must hold both private entries. Then run:`,
+        `  qfg keyset rotate finish ${shown} --apply`,
+      ].join('\n')
+      return this.ok(text, json)
+    }
+
+    const text = [
+      `${checkmark} Finished the rotation of ${shown}${where} (commit ${commitSha}).`,
+      `Re-encrypted ${counts} to key ${plan.nextFingerprint}. No secret's value was changed.`,
+      `${plan.nextFingerprint} is now the only key of ${shown}.`,
+      '',
+      `Drop the old private entry (${plan.currentFingerprint}) from ${shown} on a runtime only once it serves config at or after this commit:`,
+      '  - Runtimes that read config over the network: once they serve config from this commit or later',
+      '    (and any fallback they keep, such as a cached copy or a secondary, is that new too).',
+      '  - Runtimes that bake the workspace into their image: only in a deploy that also bakes config at or',
+      '    after this commit. If you roll back to an image baked before it, that image needs the old entry again,',
+      '    so keep it while such a rollback is possible.',
+      'Delete the old entry from your secret manager last.',
+      '',
+      `To undo while the old private entry is still held: git revert ${commitSha} (there is no unrotate command).`,
+    ].join('\n')
+    return this.ok(text, json)
+  }
+
+  /** The reason a finish failed: names, fingerprints, counts, locations and server text only. */
+  private failureText(error: unknown, name: string): string {
+    if (error instanceof KeysetCommandError) {
+      return /nothing was written/.test(error.message) ? error.message : `${error.message}; nothing was written`
+    }
+
+    if (error instanceof SecretWriteError) {
+      if (error.code === 'denied') return `${ADMIN_ONLY}; nothing was written. ${sentence(error.message)}`
+      if (error.code === 'conflict') {
+        return (
+          'someone changed the workspace since this command read it, so nothing was written. ' +
+          `Run qfg keyset rotate finish ${name} --apply again`
+        )
+      }
+
+      if (error.code === 'unknown_result' || error.code === 'server_error') {
+        return (
+          `${error.message}. Check qfg keyset status: if ${shownKeysetName(name)} has one key, the commit landed and ` +
+          'the rotation is finished; if it still has two, run the finish again. Either way, do not drop the old ' +
+          'private entry anywhere until status shows one key'
+        )
+      }
+    }
+
+    const failure = knownSecretFailure(error)
+    if (failure !== undefined) return failure
+    throw error
+  }
+}

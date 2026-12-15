@@ -13,7 +13,10 @@
  *     --private-key-file the entry is in that file (0600) and nowhere else,
  *     and the file is removed when the command fails before the commit;
  *   - `keyset rotate start` appends a pending key in one commit; `keyset
- *     rotate abort` removes it in one commit, refusing while values use it.
+ *     rotate abort` removes it in one commit, refusing while values use it;
+ *   - `keyset rotate finish` (bead qfg-mol-5l7.3) is a dry run by default and,
+ *     with --apply, rewraps every value on the old key to the pending key and
+ *     drops the old key in one commit.
  */
 import {expect, test} from '@oclif/test'
 import {HttpResponse, http} from 'msw'
@@ -23,7 +26,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
-import {encrypt, fingerprint, parsePrivateKeyEntry, publicKeyFromPrivate} from '../../src/secrets/qf1.js'
+import {decrypt, encrypt, fingerprint, parsePrivateKeyEntry, publicKeyFromPrivate} from '../../src/secrets/qf1.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {bareWorkspaceRepo, quonfigJson, testKey, tmpDir} from '../secrets/plumbing-fixtures.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
@@ -617,7 +620,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
 
   describe('long keyset names', () => {
     const LONG = `QUONFIG_KEYSET_${'A'.repeat(100)}`
-    for (const cmd of ['keyset rotate start', 'keyset rotate abort']) {
+    for (const cmd of ['keyset rotate start', 'keyset rotate abort', 'keyset rotate finish']) {
       test
         .stdout()
         .stderr()
@@ -731,6 +734,295 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
         expect(error.message).to.contain('qfg keyset status')
       })
       .it('an unknown result says how to check')
+  })
+
+  describe('keyset rotate finish', () => {
+    const BOTH = `${current.privateEntry},${pending.privateEntry}`
+    const OTHER_PLAIN = 'FAKE_KEYSET_CMD_plaintext_0002'
+    const val = (plaintext: string, recipient: string, keyset = KS) => ({
+      confidential: true,
+      type: 'string',
+      value: encrypt({keyset, plaintext, recipient}),
+    })
+    /** Old-key values in default (targeting + fallback) and production; one already on pending; one on another keyset. */
+    const richDoc = (key: string) =>
+      JSON.stringify(
+        {
+          key,
+          type: 'secret',
+          valueType: 'string',
+          default: {
+            rules: [
+              {
+                criteria: [
+                  {
+                    operator: 'PROP_IS_ONE_OF',
+                    propertyName: 'user.key',
+                    valueToMatch: {type: 'string_list', value: ['u1']},
+                  },
+                ],
+                value: val(PLAIN, current.publicEntry),
+              },
+              {criteria: always, value: val(OTHER_PLAIN, current.publicEntry)},
+            ],
+          },
+          environments: [
+            {id: 'production', rules: [{criteria: always, value: val(PLAIN, current.publicEntry)}]},
+            {id: 'staging', rules: [{criteria: always, value: val(OTHER_PLAIN, pending.publicEntry)}]},
+          ],
+          variants: [],
+        },
+        null,
+        2,
+      )
+    const devDoc = () =>
+      JSON.stringify(
+        {
+          key: 'd',
+          type: 'secret',
+          valueType: 'string',
+          default: {rules: [{criteria: always, value: val(PLAIN, dev.publicEntry, 'QUONFIG_KEYSET')}]},
+          environments: [],
+          variants: [],
+        },
+        null,
+        2,
+      )
+    const rich = () =>
+      twoKeys({
+        'secrets/a.json': richDoc('a'),
+        'secrets/b.json': secretDoc('b', current.publicEntry),
+        'secrets/d.json': devDoc(),
+      })
+
+    /** No plaintext, private entry or public entry anywhere but the pushed ciphertext. */
+    function nothingLeaks(texts: string[]): void {
+      noPrivateEntryOutside(texts)
+      for (const t of [...texts, JSON.stringify(pushes().map((p) => ({...p, files: undefined})))]) {
+        expect(t).to.not.contain(PLAIN)
+        expect(t).to.not.contain(OTHER_PLAIN)
+        expect(t).to.not.match(/qf1-pub-|qf1:/)
+      }
+
+      expect(JSON.stringify(state.requests)).to.not.contain(PLAIN)
+      expect(JSON.stringify(state.requests)).to.not.contain(OTHER_PLAIN)
+    }
+
+    for (const json of [false, true]) {
+      test
+        .env({[KS]: BOTH})
+        .stdout()
+        .stderr()
+        .do(() => workspace(rich()))
+        .command(['keyset rotate finish', KS, ...(json ? ['--json'] : [])])
+        .it(`is a dry run by default: reports the counts and sends no push${json ? ' (--json)' : ''}`, (ctx) => {
+          expect(pushes()).to.deep.equal([])
+          if (json) {
+            expect(JSON.parse(ctx.stdout)).to.deep.equal({
+              commitSha: null,
+              dryRun: true,
+              filesChanged: 2,
+              keyset: KS,
+              newFingerprint: pending.fingerprint,
+              oldFingerprint: current.fingerprint,
+              valuesRewrapped: 4,
+            })
+          } else {
+            expect(ctx.stdout).to.contain('Dry run')
+            expect(ctx.stdout).to.contain(`would re-encrypt 4 values in 2 secrets`)
+            expect(ctx.stdout).to.contain(`from key ${current.fingerprint} to key ${pending.fingerprint}`)
+            expect(ctx.stdout).to.contain(`qfg keyset rotate finish ${KS} --apply`)
+          }
+
+          nothingLeaks([ctx.stdout, ctx.stderr])
+        })
+
+      test
+        .env({[KS]: BOTH})
+        .stdout()
+        .stderr()
+        .do(() => workspace(rich()))
+        .command(['keyset rotate finish', KS, '--apply', ...(json ? ['--json'] : [])])
+        .it(
+          `--apply: one commit rewraps every old-key value and leaves only the new key${json ? ' (--json)' : ''}`,
+          (ctx) => {
+            expect(pushes()).to.have.length(1)
+            const push = pushes()[0]
+            expect(push.expectedSha).to.equal(repoHead)
+            expect(push.message).to.equal(
+              `qfg: keyset rotate finish ${KS}: re-encrypt 4 values from key ${current.fingerprint} to ${pending.fingerprint}, now the only key`,
+            )
+            expect(push.files.map((f: {kind: string; path: string}) => [f.kind, f.path])).to.deep.equal([
+              ['modify', 'quonfig.json'],
+              ['modify', 'secrets/a.json'],
+              ['modify', 'secrets/b.json'],
+            ])
+            const manifest = JSON.parse(push.files[0].afterJson)
+            expect(manifest.secrets.keysets[KS].publicKeys).to.deep.equal([pending.publicEntry])
+            expect(manifest.secrets.keysets.QUONFIG_KEYSET.publicKeys).to.deep.equal([dev.publicEntry])
+            const a = JSON.parse(push.files[1].afterJson)
+            const before = JSON.parse(push.files[1].beforeJson)
+            const values = (d: any) =>
+              [d.default, ...d.environments].flatMap((sc: any) => sc.rules.map((r: any) => r.value.value as string))
+            const [t, f, p, s] = values(a)
+            for (const [v, plain] of [
+              [t, PLAIN],
+              [f, OTHER_PLAIN],
+              [p, PLAIN],
+            ]) {
+              expect(v.startsWith(`qf1:${KS}:${pending.fingerprint}:`)).to.equal(true)
+              expect(decrypt(v, {[KS]: pending.privateEntry})).to.equal(plain)
+              expect(() => decrypt(v, {[KS]: current.privateEntry})).to.throw()
+            }
+
+            expect(s, 'a value already on the pending key is untouched').to.equal(values(before)[3])
+            expect(push.files[1].afterJson.length).to.equal(push.files[1].beforeJson.length)
+            if (json) {
+              expect(JSON.parse(ctx.stdout)).to.deep.equal({
+                commitSha: 'c'.repeat(40),
+                dryRun: false,
+                filesChanged: 2,
+                keyset: KS,
+                newFingerprint: pending.fingerprint,
+                oldFingerprint: current.fingerprint,
+                valuesRewrapped: 4,
+              })
+            } else {
+              expect(ctx.stdout).to.contain(`commit ${'c'.repeat(40)}`)
+              expect(ctx.stdout).to.contain(`Re-encrypted 4 values in 2 secrets to key ${pending.fingerprint}.`)
+              expect(ctx.stdout).to.contain("No secret's value was changed.")
+              expect(ctx.stdout).to.contain('bake')
+              expect(ctx.stdout).to.contain('roll back')
+              expect(ctx.stdout).to.contain('secret manager')
+              expect(ctx.stdout).to.contain('git revert')
+            }
+
+            nothingLeaks([ctx.stdout, ctx.stderr])
+          },
+        )
+    }
+
+    test
+      .env({[KS]: BOTH})
+      .stdout()
+      .stderr()
+      .do(() => workspace(twoKeys({'secrets/d.json': devDoc()})))
+      .command(['keyset rotate finish', KS, '--apply'])
+      .it('a keyset with no values to rewrap still finishes: only quonfig.json changes', (ctx) => {
+        expect(pushes()).to.have.length(1)
+        expect(pushes()[0].files.map((f: {path: string}) => f.path)).to.deep.equal(['quonfig.json'])
+        expect(ctx.stdout).to.contain('Re-encrypted 0 values in 0 secrets')
+      })
+
+    for (const [label, env, why] of [
+      ['unset', undefined, 'is not set on this machine'],
+      ['without the current entry', pending.privateEntry, `the current key ${current.fingerprint}`],
+      ['without the pending entry', current.privateEntry, `the pending key ${pending.fingerprint}`],
+    ] as const) {
+      test
+        .env({[KS]: env})
+        .stdout()
+        .stderr()
+        .do(() => workspace(rich()))
+        .command(['keyset rotate finish', KS, '--apply'])
+        .catch((error) => {
+          expect(error.message).to.match(new RegExp(`^Cannot finish the rotation of ${KS}: `))
+          expect(error.message).to.contain(why)
+          expect(error.message).to.contain('nothing was written')
+          nothingLeaks([error.message])
+        })
+        .it(`refuses with the env var ${label}: no push`, () => {
+          expect(pushes()).to.deep.equal([])
+        })
+    }
+
+    test
+      .env({[KS]: BOTH})
+      .stdout()
+      .stderr()
+      .do(() => {
+        const good = encrypt({keyset: KS, plaintext: PLAIN, recipient: current.publicEntry})
+        const bad = `${good.slice(0, -2)}${good.endsWith('AA') ? 'BA' : 'AA'}`
+        workspace(
+          twoKeys({
+            'secrets/a.json': richDoc('a'),
+            'secrets/z.json': secretDoc('z', current.publicEntry).replace(/qf1:[^"]+/, bad),
+          }),
+        )
+      })
+      .command(['keyset rotate finish', KS, '--apply'])
+      .catch((error) => {
+        expect(error.message).to.contain('z production rule 0: qf1 decrypt_failed')
+        expect(error.message).to.contain('nothing was written')
+        nothingLeaks([error.message])
+      })
+      .it('any value that cannot be decrypted aborts before anything is pushed', () => {
+        expect(pushes()).to.deep.equal([])
+      })
+
+    test
+      .env({[KS]: BOTH})
+      .stdout()
+      .stderr()
+      .do(() => {
+        workspace(rich())
+        state.push = {
+          body: {json: {message: 'Workspace HEAD moved (expected aaa, got bbb). Run `qfg pull` and retry.'}},
+          status: 409,
+        }
+      })
+      .command(['keyset rotate finish', KS, '--apply'])
+      .catch((error) => {
+        expect(error.message).to.contain('someone changed the workspace')
+        expect(error.message).to.contain('nothing was written')
+        expect(error.message).to.contain(`qfg keyset rotate finish ${KS} --apply`)
+        nothingLeaks([error.message])
+      })
+      .it('a workspace that moved since it was read: nothing written, run finish again')
+
+    test
+      .env({[KS]: BOTH})
+      .stdout()
+      .stderr()
+      .do(() => {
+        workspace(rich())
+        state.push = ADMIN_DENIAL
+      })
+      .command(['keyset rotate finish', KS, '--apply'])
+      .catch((error) => {
+        expect(error.message).to.contain('admin')
+        expect(error.message).to.contain('nothing was written')
+      })
+      .it('a non-admin push is refused')
+
+    test
+      .env({[KS]: BOTH})
+      .stdout()
+      .stderr()
+      .do(() => {
+        workspace(rich())
+        state.push = {body: {json: {message: 'boom'}}, status: 500}
+      })
+      .command(['keyset rotate finish', KS, '--apply'])
+      .catch((error) => {
+        expect(error.message).to.contain('qfg keyset status')
+        expect(error.message).to.contain('one key')
+        expect(error.message).to.contain('do not drop')
+        nothingLeaks([error.message])
+      })
+      .it('an unknown result says to check status and not to drop the old key yet')
+
+    test
+      .env({[KS]: BOTH})
+      .stdout()
+      .stderr()
+      .command(['keyset rotate finish', KS])
+      .catch((error) => {
+        expect(error.message).to.contain(`no rotation of ${KS} is pending`)
+      })
+      .it('refuses when no rotation is pending', () => {
+        expect(pushes()).to.deep.equal([])
+      })
   })
 
   describe('keyset status', () => {
