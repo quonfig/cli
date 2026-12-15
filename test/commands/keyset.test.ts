@@ -29,6 +29,9 @@ import {bareWorkspaceRepo, quonfigJson, testKey, tmpDir} from '../secrets/plumbi
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
 import {getApiBase} from '../test-domain-helper.js'
 
+/** Windows has no owner-only file mode: stat reports 0666 there. */
+const POSIX_MODES = process.platform !== 'win32'
+
 type Recorded = {body: any; url: string}
 const state: {
   push: {body: unknown; status: number}
@@ -300,7 +303,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
           expect(pushes()).to.have.length(1)
           const content = fs.readFileSync(keyFile, 'utf8')
           expect(content).to.match(/^qf1-priv-[\w-]{43}\n$/)
-          expect(fs.statSync(keyFile).mode & 0o777).to.equal(0o600)
+          if (POSIX_MODES) expect(fs.statSync(keyFile).mode & 0o777).to.equal(0o600)
           const entry = content.trim()
           const after = JSON.parse(pushes()[0].files[0].afterJson)
           expect(after.secrets.keysets.QUONFIG_KEYSET_STAGING.publicKeys).to.deep.equal([pubEntryOf(entry)])
@@ -476,7 +479,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       .it('--private-key-file --json: the entry is only in the file; the JSON names the file', (ctx) => {
         const file = path.join(keyDir, 'next.key')
         const entry = fs.readFileSync(file, 'utf8').trim()
-        expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
+        if (POSIX_MODES) expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
         const out = JSON.parse(ctx.stdout)
         expect(Object.keys(out).sort()).to.deep.equal([
           'commitSha',

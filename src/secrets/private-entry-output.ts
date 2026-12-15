@@ -80,6 +80,8 @@ export function choosePrivateEntryOutput(options: {
 export type ReservedKeyFile = {
   /** Remove the file if nothing was written to it yet; harmless after a write or twice. */
   discard(): Promise<void>
+  /** The file really is owner-only (0600). False where the system has no such modes (Windows). */
+  readonly ownerOnly: boolean
   readonly path: string
   /** Write the private entry and a newline, then close. Refuses anything but a private entry. */
   write(privateEntry: string): Promise<void>
@@ -109,6 +111,19 @@ function reserveFailure(file: string, error: unknown): PrivateEntryOutputError {
  * dangling symlink).
  */
 export async function reservePrivateKeyFile(file: string): Promise<ReservedKeyFile> {
+  // Refuse any existing name first, a symlink included (lstat does not follow
+  // it). On POSIX O_EXCL|O_NOFOLLOW below already refuses these; Windows has
+  // no O_NOFOLLOW and would create the target of a dangling symlink.
+  let exists = true
+  try {
+    await fs.promises.lstat(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw reserveFailure(file, error)
+    exists = false
+  }
+
+  if (exists) throw reserveFailure(file, {code: 'EEXIST'})
+
   let handle: fs.promises.FileHandle
   try {
     handle = await fs.promises.open(file, CREATE_FLAGS, 0o600)
@@ -116,9 +131,13 @@ export async function reservePrivateKeyFile(file: string): Promise<ReservedKeyFi
     throw reserveFailure(file, error)
   }
 
-  // The mode given to open() is narrowed by the umask; make it exactly 0600.
+  // The mode given to open() is narrowed by the umask; make it exactly 0600,
+  // then read it back: Windows has no owner-only mode and reports 0666.
+  let ownerOnly: boolean
   try {
     await handle.chmod(0o600)
+    // eslint-disable-next-line no-bitwise -- permission bits
+    ownerOnly = ((await handle.stat()).mode & 0o777) === 0o600
   } catch (error) {
     await handle.close().catch(() => {})
     await fs.promises.unlink(file).catch(() => {})
@@ -133,6 +152,7 @@ export async function reservePrivateKeyFile(file: string): Promise<ReservedKeyFi
       await handle.close().catch(() => {})
       await fs.promises.unlink(file).catch(() => {})
     },
+    ownerOnly,
     path: file,
     async write(privateEntry: string) {
       if (state !== 'open') throw new Error('the key file is no longer open')
@@ -213,7 +233,12 @@ export async function completeHandover(
     return {
       json: {privateKeyFile: file},
       lines: [
-        `Private key entry for ${shownKeyset} written to ${file} (mode 0600). Quonfig does not keep it.`,
+        `Private key entry for ${shownKeyset} written to ${file}${handover.reserved!.ownerOnly ? ' (mode 0600)' : ''}. Quonfig does not keep it.`,
+        ...(handover.reserved!.ownerOnly
+          ? []
+          : [
+              'This system does not restrict the file to its owner: other accounts on this machine may be able to read it.',
+            ]),
         'Move it into your secret manager now (for example 1Password), then delete the file.',
       ],
       toPipe: false,

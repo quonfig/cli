@@ -24,6 +24,9 @@ import {
 } from '../../src/secrets/private-entry-output.js'
 import {testKey, tmpDir} from './plumbing-fixtures.js'
 
+/** Windows has no owner-only file mode: stat reports 0666 there. */
+const POSIX_MODES = process.platform !== 'win32'
+
 const k = testKey()
 
 async function rejection(p: Promise<unknown>): Promise<Error> {
@@ -102,10 +105,10 @@ describe('private entry output (qfg-mol-5l7.2)', () => {
       const reserved = await reservePrivateKeyFile(file)
       expect(reserved.path).to.equal(file)
       expect(fs.readFileSync(file, 'utf8')).to.equal('')
-      expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
+      if (POSIX_MODES) expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
       await reserved.write(k.privateEntry)
       expect(fs.readFileSync(file, 'utf8')).to.equal(`${k.privateEntry}\n`)
-      expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
+      if (POSIX_MODES) expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
       // Discard after a write keeps the file: the key is in it.
       await reserved.discard()
       expect(fs.existsSync(file)).to.equal(true)
@@ -116,7 +119,7 @@ describe('private entry output (qfg-mol-5l7.2)', () => {
       try {
         const file = path.join(dir, 'umask.key')
         const reserved = await reservePrivateKeyFile(file)
-        expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
+        if (POSIX_MODES) expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
         await reserved.discard()
       } finally {
         process.umask(old)
@@ -208,11 +211,26 @@ describe('handover (qfg-mol-5l7.2)', () => {
     await abandonHandover()
   })
 
+  it('says the file is owner-only only when it is (Windows has no such mode)', async () => {
+    for (const ownerOnly of [true, false]) {
+      const file = path.join(dir, `o-${ownerOnly}.key`)
+      const handover = {
+        choice: {kind: 'file' as const, path: file},
+        reserved: {async discard() {}, ownerOnly, path: file, async write() {}},
+      }
+      const text = (await completeHandover(handover, k.privateEntry, 'QUONFIG_KEYSET_PROD')).lines.join('\n')
+      expect(text.includes('(mode 0600)')).to.equal(ownerOnly)
+      expect(text.includes('does not restrict the file to its owner')).to.equal(!ownerOnly)
+      expect(text).to.not.match(/qf1-priv-/)
+    }
+  })
+
   it('a failed file write after the commit says so without the key', async () => {
     const failing = {
       choice: {kind: 'file' as const, path: path.join(dir, 'x.key')},
       reserved: {
         async discard() {},
+        ownerOnly: true,
         path: path.join(dir, 'x.key'),
         async write() {
           throw Object.assign(new Error(`ENOSPC writing ${k.privateEntry}`), {code: 'ENOSPC'})
