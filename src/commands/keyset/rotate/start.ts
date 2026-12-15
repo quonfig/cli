@@ -19,7 +19,12 @@ import {
   completeHandover,
   prepareHandover,
 } from '../../../secrets/private-entry-output.js'
-import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../../secrets/secret-command.js'
+import {
+  cleanupQuietly,
+  keysetWriteFailure,
+  knownSecretFailure,
+  openCommandSnapshot,
+} from '../../../secrets/secret-command.js'
 import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../../secrets/write-secret.js'
 import {shownKeysetName} from '../../../secrets/qf1.js'
 import {checkmark} from '../../../util/color.js'
@@ -183,6 +188,8 @@ To back out before finishing: qfg keyset rotate abort <KEYSET>.`
       }
     }
 
+    // A refusal the writer can prove left the workspace as it was says so.
+    if (error instanceof SecretWriteError) return keysetWriteFailure(error)
     const failure = knownSecretFailure(error)
     if (failure !== undefined) return failure
     throw error

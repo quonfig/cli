@@ -17,7 +17,7 @@ $ npm install -g @quonfig/cli
 $ qfg COMMAND
 running command...
 $ qfg (--version)
-@quonfig/cli/0.16.1 darwin-arm64 node-v25.6.1
+@quonfig/cli/0.16.1 darwin-arm64 node-v24.4.1
 $ qfg --help [COMMAND]
 USAGE
   $ qfg COMMAND
@@ -155,6 +155,7 @@ script doesn't need to know which env it's running in.
 * [`qfg interactive`](#qfg-interactive)
 * [`qfg keyset create KEYSET`](#qfg-keyset-create-keyset)
 * [`qfg keyset rotate abort KEYSET`](#qfg-keyset-rotate-abort-keyset)
+* [`qfg keyset rotate finish KEYSET`](#qfg-keyset-rotate-finish-keyset)
 * [`qfg keyset rotate start KEYSET`](#qfg-keyset-rotate-start-keyset)
 * [`qfg keyset status`](#qfg-keyset-status)
 * [`qfg list`](#qfg-list)
@@ -1726,6 +1727,61 @@ EXAMPLES
 ```
 
 _See code: [src/commands/keyset/rotate/abort.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/rotate/abort.ts)_
+
+## `qfg keyset rotate finish KEYSET`
+
+Finish a keyset rotation: move every value to the new key and drop the old one.
+
+```
+USAGE
+  $ qfg keyset rotate finish KEYSET [--json] [--interactive] [--no-color] [--verbose] [-w <value>] [--apply]
+
+ARGUMENTS
+  KEYSET  the keyset whose rotation to finish, for example QUONFIG_KEYSET_PROD
+
+FLAGS
+  --apply  write the commit; without it, only report what would change
+
+GLOBAL FLAGS
+  -w, --workspace=<value>  Workspace slug to use (overrides QUONFIG_WORKSPACE env var and saved default)
+      --[no-]interactive   Force interactive mode
+      --json               Format output as json.
+      --no-color           Do not colorize output
+      --verbose            Verbose output
+
+DESCRIPTION
+  Finish a keyset rotation: move every value to the new key and drop the old one.
+
+  The keyset must have exactly two public keys (started with keyset rotate
+  start), and this machine's env var for the keyset must hold the private
+  entries of BOTH; it refuses otherwise, naming the fingerprint it lacks.
+
+  It decrypts every value in secrets/ on the old key (default and environment
+  rules, targeting and fallback), re-encrypts each to the new key with a fresh
+  ephemeral key, checks that each new value decrypts to the same plaintext,
+  and sets publicKeys to exactly [new key]. Values on other keysets, and
+  values already on the new key, are untouched; so is every other byte of
+  each document. If any value on the keyset cannot be decrypted it stops and
+  lists them (key, scope, rule and reason only).
+
+  Without --apply this is a dry run: it does all of that in memory, reports
+  what would change, and writes nothing. With --apply it writes ONE commit
+  (needs an admin). No secret's value changes, only the key it is encrypted
+  to. It never prints a key or a value.
+
+  Before applying, every runtime that reads the keyset must hold both private
+  entries. After it, drop the old entry only as the success text describes.
+  To undo while the old entry is still held: git revert the commit.
+
+EXAMPLES
+  $ qfg keyset rotate finish QUONFIG_KEYSET_PROD
+
+  $ qfg keyset rotate finish QUONFIG_KEYSET_PROD --apply
+
+  $ qfg keyset rotate finish QUONFIG_KEYSET_PROD --apply --json
+```
+
+_See code: [src/commands/keyset/rotate/finish.ts](https://github.com/quonfig/cli/blob/v0.16.1/src/commands/keyset/rotate/finish.ts)_
 
 ## `qfg keyset rotate start KEYSET`
 

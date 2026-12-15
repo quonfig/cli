@@ -15,7 +15,12 @@ import {
   completeHandover,
   prepareHandover,
 } from '../../secrets/private-entry-output.js'
-import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../secrets/secret-command.js'
+import {
+  cleanupQuietly,
+  keysetWriteFailure,
+  knownSecretFailure,
+  openCommandSnapshot,
+} from '../../secrets/secret-command.js'
 import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../secrets/write-secret.js'
 import {checkmark} from '../../util/color.js'
 
@@ -182,6 +187,8 @@ secrets. Writing secrets to the keyset needs only the public key.`
       }
     }
 
+    // A refusal the writer can prove left the workspace as it was says so.
+    if (error instanceof SecretWriteError) return keysetWriteFailure(error)
     const failure = knownSecretFailure(error)
     if (failure !== undefined) return failure
     // A bug, not a refusal: let it surface as it is (no key is ever part of an error here).

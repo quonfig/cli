@@ -5,7 +5,12 @@ import type {JsonObj} from '../../../result.js'
 import {APICommand} from '../../../index.js'
 import {KeysetCommandError, checkNewKeysetName, planRotateAbort} from '../../../secrets/keyset-admin.js'
 import {secretStatus} from '../../../secrets/keyset-status.js'
-import {cleanupQuietly, knownSecretFailure, openCommandSnapshot} from '../../../secrets/secret-command.js'
+import {
+  cleanupQuietly,
+  keysetWriteFailure,
+  knownSecretFailure,
+  openCommandSnapshot,
+} from '../../../secrets/secret-command.js'
 import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../../secrets/write-secret.js'
 import {shownKeysetName} from '../../../secrets/qf1.js'
 import {checkmark} from '../../../util/color.js'
@@ -131,6 +136,8 @@ on any runtime where you already added it.`
       return `${ADMIN_ONLY}; nothing was written. ${sentence(error.message)}`
     }
 
+    // A refusal the writer can prove left the workspace as it was says so.
+    if (error instanceof SecretWriteError) return keysetWriteFailure(error)
     const failure = knownSecretFailure(error)
     if (failure !== undefined) return failure
     throw error

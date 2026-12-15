@@ -9,11 +9,15 @@
  * TEXT; no error names the entry it rejects.
  */
 import {
+  type EnvLookup,
   PRIVATE_KEY_PREFIX,
   PUBLIC_KEY_PREFIX,
+  decrypt,
+  encrypt,
   fingerprint,
   formatPrivateKeyEntry,
   formatPublicKeyEntry,
+  keysetFingerprints,
   mintKeypair,
   parsePrivateKeyEntry,
   parsePublicKeyEntry,
@@ -24,6 +28,12 @@ import {
 export type MintedEntries = {fingerprint: string; privateEntry: string; publicEntry: string}
 
 export type KeyFormat = {
+  /** Decrypt a value of this format with the keyset's entries in `env` (spec 8). Throws Qf1Error. */
+  decrypt(value: string, env: EnvLookup): string
+  /** Encrypt `plaintext` to a public entry of this format, with a fresh ephemeral key (spec 7). */
+  encrypt(keyset: string, publicEntry: string, plaintext: string): string
+  /** The fingerprints of this format's private entries in a keyset env var value (spec 6.2). Throws Qf1Error. */
+  heldFingerprints(keyset: string, envValue: string | undefined): string[]
   /** Fingerprint of a public entry (spec 4). Throws on an invalid entry. */
   publicFingerprint(entry: string): string
   /** The public entry matching a private entry. Throws on an invalid private entry. */
@@ -32,10 +42,15 @@ export type KeyFormat = {
   mint(existing: ReadonlySet<string>): MintedEntries
   readonly privatePrefix: string
   readonly publicPrefix: string
+  /** What every stored value of this format starts with (`qf1:`). */
+  readonly valuePrefix: string
   readonly version: string
 }
 
 const qf1: KeyFormat = {
+  decrypt: (value, env) => decrypt(value, env),
+  encrypt: (keyset, recipient, plaintext) => encrypt({keyset, plaintext, recipient}),
+  heldFingerprints: (keyset, envValue) => keysetFingerprints(keyset, envValue),
   mint(existing) {
     const k = mintKeypair(existing)
     return {
@@ -48,6 +63,7 @@ const qf1: KeyFormat = {
   publicEntryOf: (privateEntry) => formatPublicKeyEntry(publicKeyFromPrivate(parsePrivateKeyEntry(privateEntry))),
   publicFingerprint: (entry) => fingerprint(parsePublicKeyEntry(entry)),
   publicPrefix: PUBLIC_KEY_PREFIX,
+  valuePrefix: 'qf1:',
   version: 'qf1',
 }
 
@@ -71,4 +87,10 @@ export function formatOfPublicEntry(entry: unknown): KeyFormat | undefined {
 export function formatOfPrivateEntry(entry: unknown): KeyFormat | undefined {
   if (typeof entry !== 'string') return undefined
   return KEY_FORMATS.find((f) => entry.startsWith(f.privatePrefix))
+}
+
+/** The format of a stored value, by its prefix (`qf1:`), or undefined. */
+export function formatOfValue(value: unknown): KeyFormat | undefined {
+  if (typeof value !== 'string') return undefined
+  return KEY_FORMATS.find((f) => value.startsWith(f.valuePrefix))
 }

@@ -242,3 +242,48 @@ export function planRotateAbort(quonfigJsonText: string | undefined, name: strin
     pendingFingerprint: second.fingerprint,
   }
 }
+
+export type RotateFinishManifestPlan = {
+  /** quonfig.json with the keyset's publicKeys set to exactly `[next]`. */
+  afterJson: string
+  /** `publicKeys[0]`, the write key until the finish lands. */
+  current: string
+  currentFingerprint: string
+  /** `publicKeys[1]`, the pending key, which becomes the only key. */
+  next: string
+  nextFingerprint: string
+  /** The formats of the two keys (to read the held entries and to encrypt to `next`). */
+  currentFormat: KeyFormat
+  nextFormat: KeyFormat
+}
+
+/**
+ * The quonfig.json half of `keyset rotate finish <name>` (spec 12): needs
+ * exactly two public keys, `[current, next]`, and leaves exactly `[next]`.
+ * Refuses one key (nothing to finish) and a hand-edited longer list.
+ */
+export function planRotateFinishManifest(quonfigJsonText: string | undefined, name: string): RotateFinishManifestPlan {
+  const manifest = readCanonicalManifest(quonfigJsonText, 'finishing the rotation')
+  const publicKeys = existingPublicKeys(manifest, name)
+  const first = entryFingerprint(name, publicKeys[0], 0)
+  if (publicKeys.length !== 2) {
+    const shown = shownKeysetName(name)
+    throw new KeysetCommandError(
+      `no rotation of ${shown} is pending (it has one key, ${first.fingerprint}); nothing to finish. ` +
+        `To rotate it, run qfg keyset rotate start ${shown} first`,
+    )
+  }
+
+  const second = entryFingerprint(name, publicKeys[1], 1)
+  const after = structuredClone(manifest)
+  ;(keysetsOf(after)[name] as {publicKeys: string[]}).publicKeys = [publicKeys[1]]
+  return {
+    afterJson: writeManifest(after, quonfigJsonText!),
+    current: publicKeys[0],
+    currentFingerprint: first.fingerprint,
+    currentFormat: first.format,
+    next: publicKeys[1],
+    nextFingerprint: second.fingerprint,
+    nextFormat: second.format,
+  }
+}
