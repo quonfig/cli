@@ -17,7 +17,7 @@ $ npm install -g @quonfig/cli
 $ qfg COMMAND
 running command...
 $ qfg (--version)
-@quonfig/cli/0.16.1 darwin-arm64 node-v24.4.1
+@quonfig/cli/0.16.1 darwin-arm64 node-v25.6.1
 $ qfg --help [COMMAND]
 USAGE
   $ qfg COMMAND
@@ -1771,7 +1771,8 @@ DESCRIPTION
 
   Before applying, every runtime that reads the keyset must hold both private
   entries. After it, drop the old entry only as the success text describes.
-  To undo while the old entry is still held: git revert the commit.
+  To undo while the old entry is still held: in a qfg pull copy of the
+  workspace, git revert the commit, then qfg push.
 
 EXAMPLES
   $ qfg keyset rotate finish QUONFIG_KEYSET_PROD
