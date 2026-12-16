@@ -894,7 +894,10 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
               expect(ctx.stdout).to.contain('bake')
               expect(ctx.stdout).to.contain('roll back')
               expect(ctx.stdout).to.contain('secret manager')
-              expect(ctx.stdout).to.contain('git revert')
+              // The revert is local until it is pushed (game-day finding, qfg-mol-5l7.4).
+              expect(ctx.stdout).to.contain(`git revert ${'c'.repeat(40)}`)
+              expect(ctx.stdout).to.contain('qfg pull')
+              expect(ctx.stdout).to.contain('qfg push')
             }
 
             nothingLeaks([ctx.stdout, ctx.stderr])

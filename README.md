@@ -1771,7 +1771,9 @@ DESCRIPTION
 
   Before applying, every runtime that reads the keyset must hold both private
   entries. After it, drop the old entry only as the success text describes.
-  To undo while the old entry is still held: git revert the commit.
+  To undo while the old entry is still held: in a local copy of the workspace
+  (qfg pull --dir <dir> makes one), run qfg pull, git revert the commit, then
+  qfg push.
 
 EXAMPLES
   $ qfg keyset rotate finish QUONFIG_KEYSET_PROD
