@@ -55,8 +55,9 @@ to. It never prints a key or a value.
 
 Before applying, every runtime that reads the keyset must hold both private
 entries. After it, drop the old entry only as the success text describes.
-To undo while the old entry is still held: in a qfg pull copy of the
-workspace, git revert the commit, then qfg push.`
+To undo while the old entry is still held: in a local copy of the workspace
+(qfg pull --dir <dir> makes one), run qfg pull, git revert the commit, then
+qfg push.`
 
   static examples = [
     '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD',
@@ -168,7 +169,9 @@ workspace, git revert the commit, then qfg push.`
       '    so keep it while such a rollback is possible.',
       'Delete the old entry from your secret manager last.',
       '',
-      'To undo while the old private entry is still held (there is no unrotate command), in a qfg pull copy of the workspace:',
+      'To undo while the old private entry is still held (there is no unrotate command), in a local copy of the',
+      'workspace (qfg pull --dir <dir> makes one):',
+      '  qfg pull',
       `  git revert ${commitSha}`,
       '  qfg push',
       'The undo takes effect only once it is pushed.',
