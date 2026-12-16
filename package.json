@@ -1,7 +1,7 @@
 {
   "packageManager": "yarn@4.11.0+sha512.4e54aeace9141df2f0177c266b05ec50dc044638157dae128c471ba65994ac802122d7ab35bcd9e81641228b7dcf24867d28e750e0bcae8a05277d600008ad54",
   "name": "@quonfig/cli",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "bugs": {
     "url": "https://github.com/quonfig/cli/issues"
   },
@@ -97,7 +97,7 @@
         "description": "Rotate a keyset to a new key: start, then finish or abort."
       },
       "secret": {
-        "description": "Manage qf1 secrets (secrets/ encrypted to keysets from quonfig.json)."
+        "description": "Old names of the keyset commands. Use qfg keyset (create, status, rotate); write a secret with qfg create --secret or qfg set-default --secret."
       }
     },
     "hooks": {
