@@ -689,6 +689,27 @@ describe('keyset rotate finish from a qf1 key to a qf2 key (qfg-71so0.9)', () =>
     }
   })
 
+  it('a value of a format this qfg cannot read (qf3:) on the keyset stops the finish instead of being skipped', () => {
+    const qf3 = `qf3:${KS}:${cur.fingerprint}:${'A'.repeat(1600)}`
+    const text = doc('future', [rule(qf3)], [])
+    const error = thrown(() => planRotateFinish(workspace({future: text}), KS, BOTH))
+    expect(error).to.be.instanceOf(KeysetCommandError)
+    expect(error.message).to.match(/future default rule 0: \S+ unsupported_version/)
+  })
+
+  it('a qf1 value carrying the qf2 pending key fingerprint is reported, not skipped as already moved', () => {
+    const minted = keyFormat('qf2').mint(new Set([cur.fingerprint, dev.fingerprint]))
+    const env = {QUONFIG_KEYSET: dev.privateEntry, [KS]: `${cur.privateEntry},${minted.privateEntry}`}
+    const quonfig = manifest([cur.publicEntry, minted.publicEntry])
+    const forged = enc(PLAIN[0]).replace(`:${cur.fingerprint}:`, `:${minted.fingerprint}:`)
+    const error = thrown(() =>
+      planRotateFinish(workspace({forged: doc('forged', [rule(forged)], [])}, quonfig), KS, env),
+    )
+    expect(error.message).to.contain(
+      `forged default rule 0: a qf1 value on the pending key ${minted.fingerprint}, which is a qf2 key`,
+    )
+  })
+
   it('lists the minimum qf2 readers, one line per SDK plus qfg itself', () => {
     const lines = qf2ReaderRequirements(KS, '0.9.0')
     expect(lines[0]).to.contain(`every value on ${KS} is qf2`)

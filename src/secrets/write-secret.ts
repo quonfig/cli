@@ -50,7 +50,7 @@ import {isDeepStrictEqual} from 'node:util'
 
 import type {ConfigPushInput, ConfigPushResult, PushDenial, ServerFileDelta} from '../push/run-push.js'
 
-import {formatOfPublicEntry} from './key-formats.js'
+import {KEY_FORMATS, type KeyFormat, formatOfPublicEntry} from './key-formats.js'
 import {KEYSET_NAME_RE, FINGERPRINT_RE, shownKeysetName} from './qf1.js'
 import {SecretDocumentError, assertWritableSecretDocument, secretPath} from './secret-doc.js'
 import {SnapshotPathError, type WorkspaceSnapshot} from './workspace-snapshot.js'
@@ -216,6 +216,33 @@ export type KeysetCommitParts =
   | {current: string; keyset: string; next: string; valuesRewrapped: number; verb: 'rotate-finish'}
   | {current: string; keyset: string; pending: string; verb: 'rotate-abort' | 'rotate-start'}
   | {keyset: string; publicKey: string; verb: 'create-keyset'}
+
+/**
+ * The format of the key `fingerprint` of `keyset`, from the snapshot's
+ * quonfig.json (a secret write does not change it). The self-check builds the
+ * value prefix from it, so a qf2 write key's values are checked as qf2. A
+ * key it does not list gives every format (the hook's validator refuses it).
+ */
+function keyFormatIn(
+  snapshot: PushWorkspaceFilesInput['snapshot'],
+  keyset: string,
+  fingerprint: string,
+): readonly KeyFormat[] {
+  let keys: unknown
+  try {
+    type Manifest = {secrets?: {keysets?: Record<string, {publicKeys?: unknown} | undefined>}} | null
+    keys = (JSON.parse(snapshot.readFile(QUONFIG_JSON) ?? 'null') as Manifest)?.secrets?.keysets?.[keyset]?.publicKeys
+  } catch {
+    keys = undefined
+  }
+
+  for (const entry of Array.isArray(keys) ? keys : []) {
+    const format = formatOfPublicEntry(entry)
+    if (format && format.publicFingerprint(entry) === fingerprint) return [format]
+  }
+
+  return KEY_FORMATS
+}
 
 /**
  * The fingerprint of a PUBLIC key entry, looked up in the key format table
@@ -427,8 +454,14 @@ function checkMessageMatches(
   const after = JSON.parse(delta.afterJson!) as ScopedDoc
   const scope = issued.scope ?? 'default'
   const rules = rulesIn(after, scope)
-  const wanted = `qf1:${issued.keyset}:${issued.fingerprint}:`
-  const carried = (rules ?? []).some((r) => typeof r?.value?.value === 'string' && r.value.value.startsWith(wanted))
+  // The prefix carries the write key's format; a key quonfig.json does not
+  // list is left to the push hook's validator below, which names the problem.
+  const formats = keyFormatIn(snapshot, issued.keyset!, issued.fingerprint!)
+  const wanted = formats.map((f) => `${f.valuePrefix}${issued.keyset}:${issued.fingerprint}:`)
+  const carried = (rules ?? []).some((r) => {
+    const v = r?.value?.value
+    return typeof v === 'string' && wanted.some((w) => v.startsWith(w))
+  })
   if (!carried) describe(`${file} has no ${scope} value on ${issued.keyset} ${issued.fingerprint}`)
   if (delta.kind !== 'modify') return
   // A set changes its scope and nothing else: not another scope, not
@@ -555,7 +588,7 @@ const countText = (n: number) => `${n} value${n === 1 ? '' : 's'}`
 
 /**
  * How many rule values of a secret document move from `from` to `to` (both
- * `qf1:<KEYSET>:<fp>:` prefixes) between `before` and `after`, or undefined
+ * `<format>:<KEYSET>:<fp>:` prefixes, each in its key's format) between `before` and `after`, or undefined
  * when anything else differs: another value, a criteria, a member, a rule
  * or scope added, removed or reordered.
  */
@@ -584,8 +617,8 @@ function movedValues(before: ScopedDoc, after: ScopedDoc, from: string, to: stri
  * A finish write is exactly: `quonfig.json` taking the keyset from
  * `[current, next]` to `[next]` (as for start and abort, nothing else in the
  * file changes); and `secrets/` documents, each modified, in which the ONLY
- * differences are rule values moving from `qf1:<KEYSET>:<current>:` to
- * `qf1:<KEYSET>:<next>:`, at least one per document, `count` in all. After
+ * differences are rule values moving from `<format>:<KEYSET>:<current>:` to
+ * `<format>:<KEYSET>:<next>:` (each key's own format: qf1 to qf2 is allowed), at least one per document, `count` in all. After
  * the write no document in `secrets/` may still hold a value on the current
  * key, so a partial rewrap cannot be pushed. That the moved values hold the
  * same plaintexts cannot be seen without a key: the command proves it in
@@ -602,8 +635,9 @@ function checkFinishMatches(
   }
 
   checkPublicKeysChange(issued.keyset, manifest[0], [issued.current, issued.next], [issued.next])
-  const from = `qf1:${issued.keyset}:${publicEntryFingerprint(issued.current)}:`
-  const to = `qf1:${issued.keyset}:${publicEntryFingerprint(issued.next)}:`
+  // Each side carries its own key's format: a qf1 key's values may move to a qf2 key.
+  const from = `${formatOfPublicEntry(issued.current)!.valuePrefix}${issued.keyset}:${publicEntryFingerprint(issued.current)}:`
+  const to = `${formatOfPublicEntry(issued.next)!.valuePrefix}${issued.keyset}:${publicEntryFingerprint(issued.next)}:`
   let moved = 0
   for (const d of deltas) {
     if (d.path === QUONFIG_JSON) continue
@@ -673,11 +707,11 @@ const MAX_DENIALS_SHOWN = 20
 /** How long a secret write waits for configs.push before the result is called unknown. */
 const PUSH_TIMEOUT_MS = 120_000
 
-/** Server text made safe to show: no token-bearing URL, no bearer token, no qf1 value, bounded length. */
+/** Server text made safe to show: no token-bearing URL, no bearer token, no secret value of any format, bounded length. */
 function scrub(text: string): string {
   return redactToken(text)
     .replaceAll(/bearer\s+\S+/gi, 'Bearer ***')
-    .replaceAll(/qf1:[^\s"'\\]+/g, '[qf1 value]')
+    .replaceAll(/(qf\d+):[^\s"'\\]+/g, '[$1 value]')
     .slice(0, 500)
 }
 
