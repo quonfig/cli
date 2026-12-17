@@ -110,6 +110,14 @@ function textMismatch(m: {
 /** Which of the two fingerprints this machine's env var for `name` does not hold. Never its content. */
 function checkHeld(name: string, env: EnvLookup, plan: ReturnType<typeof planRotateFinishManifest>): void {
   const shown = shownKeysetName(name)
+  // A key this runtime cannot use is left out of heldFingerprints; say why, not "missing entry".
+  for (const format of new Set([plan.currentFormat, plan.nextFormat])) {
+    const refusal = format.mintRefusal(`re-encrypting to or from a ${format.version} key`)
+    if (refusal !== undefined) {
+      throw new KeysetCommandError(`Cannot finish ${shown}: ${refusal}`)
+    }
+  }
+
   const held = new Set<string>()
   try {
     for (const format of new Set([plan.currentFormat, plan.nextFormat])) {

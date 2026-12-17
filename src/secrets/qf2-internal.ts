@@ -83,9 +83,9 @@ function requireXwing(what: string, fields: {fingerprint?: string; keyset?: stri
 export const qf2Supported = (): boolean => xwingMissing() === undefined
 
 /** Why this runtime cannot mint a qf2 key, as unsupported_runtime text; undefined when it can. */
-export function qf2MintRefusal(): string | undefined {
+export function qf2MintRefusal(action = 'minting an X-Wing key'): string | undefined {
   const missing = xwingMissing()
-  return missing === undefined ? undefined : `qf2 unsupported_runtime: minting an X-Wing key; ${runtimeDetail(missing)}`
+  return missing === undefined ? undefined : `qf2 unsupported_runtime: ${action}; ${runtimeDetail(missing)}`
 }
 
 // ── The ciphertext string (qf2 spec 3) ──────────────────────────────────

@@ -123,6 +123,11 @@ describe('qf2 vectors (qf2 spec 14, qfg-71so0.9)', () => {
   })
   afterEach(() => setXwingProbeForTesting())
 
+  it('constants: on Node 24.7 or later the X-Wing probe passes, so these vectors cannot all skip there', () => {
+    const [major, minor] = process.versions.node.split('.').map(Number)
+    if (major > 24 || (major === 24 && minor >= 7)) expect(xwingMissing()).to.equal(undefined)
+  })
+
   it('constants: the prefixes and lengths match', () => {
     expect(QF2_PRIVATE_KEY_PREFIX).to.equal(V.constants.privateKeyPrefix)
     expect(QF2_PUBLIC_KEY_PREFIX).to.equal(V.constants.publicKeyPrefix)
@@ -295,7 +300,7 @@ describe('qf2 vectors (qf2 spec 14, qfg-71so0.9)', () => {
       expect(mixedQf1, 'decryptOnly qf1-value-in-mixed-keyset').to.not.equal(undefined)
       setXwingProbeForTesting(false)
       expect(decrypt(mixedQf1!.ciphertext, mixedQf1!.env)).to.equal(mixedQf1!.plaintext)
-      const name = Object.keys(mixedQf1!.env).find((n) => mixedQf1!.ciphertext.startsWith(`qf1:${n}:`))
+      const name = Object.keys(mixedQf1!.env).find((n) => mixedQf1!.ciphertext.startsWith(`qf1:${n}:`))!
       expect(keysetEnvSummary(name, mixedQf1!.env[name]).unusable).to.have.length(1)
     })
 

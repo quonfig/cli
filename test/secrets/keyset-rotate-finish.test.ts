@@ -21,7 +21,7 @@ import {KeysetCommandError} from '../../src/secrets/keyset-admin.js'
 import {keyFormat} from '../../src/secrets/key-formats.js'
 import {planRotateFinish} from '../../src/secrets/keyset-finish.js'
 import {qf2ReaderRequirements} from '../../src/secrets/qf2-readers.js'
-import {xwingMissing} from '../../src/secrets/xwing.js'
+import {setXwingProbeForTesting, xwingMissing} from '../../src/secrets/xwing.js'
 import {decrypt, encrypt} from '../../src/secrets/qf1.js'
 import {keysetWriteFailure} from '../../src/secrets/secret-command.js'
 import {
@@ -669,6 +669,23 @@ describe('keyset rotate finish from a qf1 key to a qf2 key (qfg-71so0.9)', () =>
       } else {
         expect(value, `value ${j} untouched`).to.equal(old[j])
       }
+    }
+  })
+
+  it('on a Node without ML-KEM it refuses with unsupported_runtime, not "missing entry", before anything is written', () => {
+    const minted = keyFormat('qf2').mint(new Set([cur.fingerprint, dev.fingerprint]))
+    const env = {QUONFIG_KEYSET: dev.privateEntry, [KS]: `${cur.privateEntry},${minted.privateEntry}`}
+    const quonfig = manifest([cur.publicEntry, minted.publicEntry])
+    setXwingProbeForTesting(false)
+    try {
+      const error = thrown(() => planRotateFinish(workspace({mixed: untouched()}, quonfig), KS, env))
+      expect(error).to.be.instanceOf(KeysetCommandError)
+      expect(error.message).to.contain('unsupported_runtime')
+      expect(error.message).to.contain('Node 24.7')
+      expect(error.message).to.not.contain('does not hold')
+      expect(error.message).to.not.contain(minted.privateEntry.slice(9))
+    } finally {
+      setXwingProbeForTesting()
     }
   })
 

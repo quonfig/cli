@@ -273,9 +273,9 @@ The flag separator '--' is REQUIRED between qfg flags and the child command.`
         continue
       }
 
-      // Fail closed: a qf1 string is never exported as if it were the value.
+      // Fail closed: a qf1 or qf2 string is never exported as if it were the value.
       if (isSecretString(value)) {
-        errors.push(`${spec.configKey}: qf1 malformed: the secret was not read as a secret`)
+        errors.push(`${spec.configKey}: ${value.slice(0, 3)} malformed: the secret was not read as a secret`)
         continue
       }
 

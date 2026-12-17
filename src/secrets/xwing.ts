@@ -228,7 +228,7 @@ export function xwingMissing(): string | undefined {
 }
 
 /** TEST ONLY: force the probe's answer (`undefined` restores the real one). */
-export function setXwingProbeForTesting(value: boolean | undefined): void {
+export function setXwingProbeForTesting(value?: boolean): void {
   forced = value
 }
 

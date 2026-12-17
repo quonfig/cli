@@ -52,7 +52,7 @@ export type KeyFormat = {
   /** A new keypair whose fingerprint is not in `existing` (spec 4, decision 42). */
   mint(existing: ReadonlySet<string>): MintedEntries
   /** Why this runtime cannot mint this format (unsupported_runtime text), or undefined. Checked before anything is written. */
-  mintRefusal(): string | undefined
+  mintRefusal(action?: string): string | undefined
   /** How status output names the format. */
   readonly label: string
   readonly privatePrefix: string
@@ -112,7 +112,7 @@ const qf2: KeyFormat = {
       publicEntry: formatQf2PublicKeyEntry(k.publicKey),
     }
   },
-  mintRefusal: () => qf2MintRefusal(),
+  mintRefusal: (action) => qf2MintRefusal(action),
   privatePrefix: QF2_PRIVATE_KEY_PREFIX,
   publicEntryOf: (privateEntry) => formatQf2PublicKeyEntry(qf2PublicKeyFromSeed(parseQf2PrivateKeyEntry(privateEntry))),
   publicFingerprint: (entry) => fingerprintOf(qf2PublicKey(entry)),
