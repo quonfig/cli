@@ -231,6 +231,11 @@ export function parsePrivateKeyEntry(entry: string): Uint8Array {
 export function parsePublicKeyEntry(entry: string): Uint8Array {
   const parsed = parsePublicKeyEntryKeyless(entry)
   if (!parsed.ok) return fail('invalid_key_entry', `public key entry ${parsed.reason}`)
+  // The hook's parser also accepts qf2-pub- entries (qf2 spec 6.1); this one is the qf1 key's (32 bytes).
+  if (parsed.format !== 'qf1') {
+    return fail('invalid_key_entry', `public key entry is a ${parsed.format} key; this qfg reads only qf1 keys`)
+  }
+
   return parsed.publicKey
 }
 

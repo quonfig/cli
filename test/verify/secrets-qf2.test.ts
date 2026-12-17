@@ -305,3 +305,15 @@ describe('verify: qf2 in a workspace (spec 10, 11)', () => {
     })
   })
 })
+
+describe('cli qf1 library vs a qf2-pub- entry (review of #149)', () => {
+  it('the qf1 parsePublicKeyEntry refuses a qf2 key instead of returning 1216 bytes', async () => {
+    const {Qf1Error, parsePublicKeyEntry: parseQf1Entry} = await import('../../src/secrets/qf1.js')
+    expect(() => parseQf1Entry(vectors.keysets[0].publicKeys[0])).to.throw(Qf1Error, /is a qf2 key/)
+  })
+
+  it('a non-string secret value keeps its precise reason', () => {
+    const parsed = parseSecretValueKeyless(123)
+    expect(!parsed.ok && parsed.reason).to.equal('value is not a string')
+  })
+})

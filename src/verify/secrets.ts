@@ -380,8 +380,7 @@ export function parseSecretValueKeyless(value: unknown): SecretValueKeylessParse
 
   const parsed = parseQf1Keyless(value)
   if (!parsed.ok) {
-    const versionless =
-      parsed.errorClass === 'malformed' && !(typeof value === 'string' && value.startsWith(QF1_PREFIX))
+    const versionless = parsed.errorClass === 'malformed' && typeof value === 'string' && !value.startsWith(QF1_PREFIX)
     return versionless ? {...parsed, reason: 'value does not start with "qf1:" or "qf2:"'} : {...parsed, format: 'qf1'}
   }
 
