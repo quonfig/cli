@@ -306,8 +306,7 @@ export type Qf2Structure =
   | {errorClass: Qf1StructureErrorClass; ok: false; reason: string}
 
 export type Qf2KeylessParse =
-  | {fingerprint: string; keyset: string; ok: true}
-  | {errorClass: Qf1KeylessErrorClass; ok: false; reason: string}
+  {fingerprint: string; keyset: string; ok: true} | {errorClass: Qf1KeylessErrorClass; ok: false; reason: string}
 
 /**
  * qf2 spec 3.5 steps 1-7. The version must be exactly `qf2:`; any other
@@ -381,10 +380,9 @@ export function parseSecretValueKeyless(value: unknown): SecretValueKeylessParse
 
   const parsed = parseQf1Keyless(value)
   if (!parsed.ok) {
-    const versionless = parsed.errorClass === 'malformed' && !(typeof value === 'string' && value.startsWith(QF1_PREFIX))
-    return versionless
-      ? {...parsed, reason: 'value does not start with "qf1:" or "qf2:"'}
-      : {...parsed, format: 'qf1'}
+    const versionless =
+      parsed.errorClass === 'malformed' && !(typeof value === 'string' && value.startsWith(QF1_PREFIX))
+    return versionless ? {...parsed, reason: 'value does not start with "qf1:" or "qf2:"'} : {...parsed, format: 'qf1'}
   }
 
   return {fingerprint: parsed.fingerprint, format: 'qf1', keyset: parsed.keyset, ok: true}
@@ -393,8 +391,7 @@ export function parseSecretValueKeyless(value: unknown): SecretValueKeylessParse
 // ── Public key entries (spec 6.1) ───────────────────────────────────────
 
 export type PublicKeyEntryParse =
-  | {fingerprint: string; format: SecretFormat; ok: true; publicKey: Uint8Array}
-  | {ok: false; reason: string}
+  {fingerprint: string; format: SecretFormat; ok: true; publicKey: Uint8Array} | {ok: false; reason: string}
 
 /** The qf1 rules for an X25519 public key (qf1 spec 6.1); a reason, or undefined when it passes. */
 function x25519PublicKeyProblem(u: Uint8Array): string | undefined {

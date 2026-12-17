@@ -225,7 +225,10 @@ describe('verify: qf2 in a workspace (spec 10, 11)', () => {
   for (const name of ['trial-decryption-fingerprint-zero', 'key-not-held']) {
     it(`rejects ${name}: its fingerprint is not a key of the keyset`, () => {
       const n = negative(name)
-      expectOneMatching(oneValue(n.ciphertext), /is not in quonfig\.json secrets\.keysets\.QUONFIG_KEYSET_TEST\.publicKeys/)
+      expectOneMatching(
+        oneValue(n.ciphertext),
+        /is not in quonfig\.json secrets\.keysets\.QUONFIG_KEYSET_TEST\.publicKeys/,
+      )
     })
   }
 
