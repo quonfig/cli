@@ -470,7 +470,7 @@ describe('pushWorkspaceFiles (qfg-mol-hle)', function () {
   })
 
   describe('statuses callConfigsPush does not map become SecretWriteError, without tokens or values', () => {
-    const LEAKY = `Bearer qf_uk_SENTINEL_TOKEN https://u:SENTINELPAT@gitea.example/x.git qf1:QUONFIG_KEYSET:${key.fingerprint}:SENTINELCIPHER`
+    const LEAKY = `Bearer qf_uk_SENTINEL_TOKEN https://u:SENTINELPAT@gitea.example/x.git qf1:QUONFIG_KEYSET:${key.fingerprint}:SENTINELCIPHER qf2:QUONFIG_KEYSET:${key.fingerprint}:SENTINELQF2CIPHER`
     for (const [status, code, body] of [
       [422, 'hook_rejected', {json: {message: `hook said no ${LEAKY}`}}],
       [500, 'server_error', {json: {message: `boom ${LEAKY}`}}],
@@ -483,7 +483,7 @@ describe('pushWorkspaceFiles (qfg-mol-hle)', function () {
         const err = await refusalOf(write([{afterJson: secretDocText('stripe.key'), path: 'secrets/stripe.key.json'}]))
         expect(err.code).to.equal(code)
         expect(err.message).to.include(`HTTP ${status}`)
-        expect(err.message).to.not.match(/SENTINEL_TOKEN|SENTINELPAT|SENTINELCIPHER/)
+        expect(err.message).to.not.match(/SENTINEL_TOKEN|SENTINELPAT|SENTINELCIPHER|SENTINELQF2CIPHER/)
       })
     }
 

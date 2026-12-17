@@ -25,7 +25,7 @@
  */
 import {isDeepStrictEqual} from 'node:util'
 
-import {KEY_FORMATS, type KeyFormat, formatOfValue} from './key-formats.js'
+import {type KeyFormat, formatOfValue} from './key-formats.js'
 import {KeysetCommandError, planRotateFinishManifest} from './keyset-admin.js'
 import {type EnvLookup, Qf1Error, parseSecretHeader, shownKeysetName} from './qf1.js'
 
@@ -172,8 +172,11 @@ export function planRotateFinish(
   // A value of the keyset may be of either format (qf2 spec 10.2); old and new
   // values carry the format of their own key (qf2 spec 12: finish re-encrypts
   // across formats, a qf1 value to a qf2 next key).
-  const keysetPrefixes = KEY_FORMATS.map((f) => `${f.valuePrefix}${name}:`)
-  const mentionsKeyset = (text: string) => keysetPrefixes.some((p) => text.includes(p))
+  // Any format, known or not (qf<N>:), so a value of a format this qfg cannot
+  // read stops the finish instead of being skipped (it would be stranded).
+  const escapedName = name.replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`)
+  const keysetValueRe = new RegExp(`^qf\\d+:${escapedName}:`)
+  const mentionsKeyset = (text: string) => new RegExp(`qf\\d+:${escapedName}:`).test(text)
   const oldPrefix = `${manifest.currentFormat.valuePrefix}${name}:${manifest.currentFingerprint}:`
   const newPrefix = `${manifest.nextFormat.valuePrefix}${name}:${manifest.nextFingerprint}:`
   const encryptToNext = seams.encrypt ?? manifest.nextFormat.encrypt
@@ -213,7 +216,7 @@ export function planRotateFinish(
     const failedBefore = failures.length
     let slotsToRewrap = 0
     for (const {rule, scope, value} of slotsOf(doc)) {
-      if (typeof value !== 'string' || !keysetPrefixes.some((p) => value.startsWith(p))) continue
+      if (typeof value !== 'string' || !keysetValueRe.test(value)) continue
       const where = `${key} ${scope} rule ${rule}`
       let fp: string
       try {
@@ -224,7 +227,14 @@ export function planRotateFinish(
         continue
       }
 
-      if (fp === manifest.nextFingerprint) continue
+      if (value.startsWith(newPrefix)) continue
+      if (fp === manifest.nextFingerprint) {
+        failures.push(
+          `${where}: a ${parseSecretHeader(value).format} value on the pending key ${fp}, which is a ${manifest.nextFormat.version} key`,
+        )
+        continue
+      }
+
       if (fp !== manifest.currentFingerprint) {
         failures.push(`${where}: on key ${fp}, which is neither the current nor the pending key of ${shown}`)
         continue

@@ -26,7 +26,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 
-import {formatOfPrivateEntry} from '../../src/secrets/key-formats.js'
+import {formatOfPrivateEntry, keyFormat} from '../../src/secrets/key-formats.js'
 import {setXwingProbeForTesting, xwingMissing} from '../../src/secrets/xwing.js'
 import {decrypt, encrypt} from '../../src/secrets/qf1.js'
 import {resetClientCache} from '../../src/util/get-client.js'
@@ -753,6 +753,47 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
         expect(error.message).to.contain('qfg keyset status')
       })
       .it('an unknown result says how to check')
+  })
+
+  describe('keyset rotate finish from a qf1 key to a qf2 key (qfg-71so0.9)', () => {
+    before(needsMinting)
+    // Minted lazily: X-Wing needs Node 24.7+, and needsMinting skips the block below it.
+    let qf2Next: {fingerprint: string; privateEntry: string; publicEntry: string} | undefined
+    const next = () => {
+      qf2Next ??= keyFormat('qf2').mint(new Set([current.fingerprint, dev.fingerprint]))
+      return qf2Next
+    }
+    const toQf2 = () => ({
+      'quonfig.json': quonfigJson({
+        QUONFIG_KEYSET: {publicKeys: [dev.publicEntry]},
+        [KS]: {publicKeys: [current.publicEntry, next().publicEntry]},
+      }),
+      'secrets/b.json': secretDoc('b', current.publicEntry),
+    })
+
+    test
+      .stdout()
+      .stderr()
+      .do(() => workspace(toQf2()))
+      .env({}, {clear: false})
+      .do(() => {
+        process.env[KS] = `${current.privateEntry},${next().privateEntry}`
+      })
+      .finally(() => {
+        delete process.env[KS]
+      })
+      .command(['keyset rotate finish', KS, '--apply', '--json'])
+      .it('--apply pushes one commit whose values are qf2 on the new key', (ctx) => {
+        expect(pushes(), ctx.stderr).to.have.length(1)
+        const out = JSON.parse(ctx.stdout)
+        expect(out.newFormat).to.equal('qf2')
+        expect(out.valuesRewrapped).to.equal(1)
+        const b = JSON.parse(pushes()[0].files[1].afterJson)
+        const v = b.environments[0].rules[0].value.value as string
+        expect(v.startsWith(`qf2:${KS}:${next().fingerprint}:`)).to.equal(true)
+        expect(decrypt(v, {[KS]: next().privateEntry})).to.equal(PLAIN)
+        noPrivateEntryOutside([ctx.stdout, ctx.stderr])
+      })
   })
 
   describe('keyset rotate finish', () => {
