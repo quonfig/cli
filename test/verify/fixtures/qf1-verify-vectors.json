@@ -84,8 +84,8 @@
   ],
   "negative": [
     {
-      "name": "version-qf2",
-      "ciphertext": "qf2:QUONFIG_KEYSET_TEST:b3f48931:CLJG5KLq4QCVQrnkKCO7zaVaURFjqcMuezW6OQejFEvzHBh794Ws71yVj4eHPBQ9NM2M6nw",
+      "name": "version-qf3",
+      "ciphertext": "qf3:QUONFIG_KEYSET_TEST:b3f48931:CLJG5KLq4QCVQrnkKCO7zaVaURFjqcMuezW6OQejFEvzHBh794Ws71yVj4eHPBQ9NM2M6nw",
       "expectedError": "unsupported_version"
     },
     {

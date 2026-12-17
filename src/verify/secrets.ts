@@ -1,7 +1,9 @@
 /**
  * The secrets family in qfg-verify (bead qfg-8seuf.4): the KEYLESS structural
  * rules of the qf1 format. Spec: project/plans/secrets-qf1-spec.md sections 2,
- * 3, 4, 6.1, 10 and 11.
+ * 3, 4, 6.1, 10 and 11. qf2 (X-Wing, bead qfg-71so0.9) adds its own value
+ * grammar and public key entry: project/plans/secrets-qf2-spec.md sections 3,
+ * 4, 6.1 and 11. qf2 checks are keyless arithmetic too (no ML-KEM library).
  *
  * qfg-verify holds no private key and does no authorization. Everything here
  * is decidable from the repo alone: the qf1 grammar (3.5 steps 1-6), the
@@ -36,6 +38,12 @@ import type {ValidationIssue} from './validate.js'
  */
 export const PUBLIC_KEY_PREFIX = 'qf1-pub-'
 
+/** qf2 spec 6.1: `qf2-pub-` + 1622 base64url characters (1216 bytes). */
+export const QF2_PUBLIC_KEY_PREFIX = 'qf2-pub-'
+
+/** The formats a stored secret value or public key entry may have. */
+export type SecretFormat = 'qf1' | 'qf2'
+
 /**
  * Storage restrictions beyond what the plan states (spec decision 24,
  * approved).
@@ -69,6 +77,19 @@ const B64URL_RE = /^[\w-]+$/
 const QF1_PREFIX = 'qf1:'
 const MIN_PAYLOAD_BYTES = 48 // 32-byte ephemeral key + 16-byte tag (empty plaintext)
 const PUBLIC_KEY_BODY_CHARS = 43
+
+const QF2_PREFIX = 'qf2:'
+/** qf2 spec 3.2: X-Wing ciphertext (1120) + 16-byte tag, empty plaintext. */
+export const QF2_MIN_PAYLOAD_BYTES = 1136
+/** qf2 spec 5.1: X-Wing ciphertext = ct_M (1088) || ct_X (32). */
+export const QF2_KEM_CIPHERTEXT_BYTES = 1120
+const QF2_CT_X_OFFSET = 1088
+/** qf2 spec 5.1: X-Wing public key = pk_M (1184) || pk_X (32). */
+export const QF2_PUBLIC_KEY_BYTES = 1216
+const QF2_PK_X_OFFSET = 1184
+const QF2_PUBLIC_KEY_BODY_CHARS = 1622
+/** FIPS 203: q. */
+const MLKEM_Q = 3329
 
 // ── Small-order points (spec 6.1, decision 37) ─────────────────────────
 
@@ -268,14 +289,162 @@ export function parseQf1Keyless(value: unknown): Qf1KeylessParse {
   return {ephemeralPublicKey, fingerprint, keyset, ok: true}
 }
 
+// ── qf2 string, keyless parse (qf2 spec 3.5, 11.3) ───────────────────────
+
+export type Qf2Structure =
+  | {
+      /** ASCII bytes of `qf2:<keyset>:<fingerprint>:` (qf2 spec 5.4). */
+      aad: Uint8Array
+      /** C || T: the GCM ciphertext followed by the 16-byte tag. */
+      ciphertextAndTag: Uint8Array
+      fingerprint: string
+      /** CT = ct_M (1088) || ct_X (32), as transmitted. */
+      kemCiphertext: Uint8Array
+      keyset: string
+      ok: true
+    }
+  | {errorClass: Qf1StructureErrorClass; ok: false; reason: string}
+
+export type Qf2KeylessParse =
+  {fingerprint: string; keyset: string; ok: true} | {errorClass: Qf1KeylessErrorClass; ok: false; reason: string}
+
+/**
+ * qf2 spec 3.5 steps 1-7. The version must be exactly `qf2:`; any other
+ * `qf<N>:` is unsupported_version (a reader dispatches on the prefix before
+ * it gets here). Does not test ct_X for small order (see parseQf2Keyless).
+ */
+export function parseQf2Structure(value: unknown): Qf2Structure {
+  if (typeof value !== 'string') return fail('malformed', 'value is not a string')
+  if (!value.startsWith(QF2_PREFIX)) {
+    return VERSION_PREFIX_RE.test(value)
+      ? fail('unsupported_version', `version ${quoteName(value.slice(0, value.indexOf(':')))} is not supported`)
+      : fail('malformed', 'value does not start with "qf2:"')
+  }
+
+  const fields = value.split(':')
+  if (fields.length !== 4) return fail('malformed', `expected 4 colon-separated fields, found ${fields.length}`)
+  const [, keyset, fingerprint, payloadText] = fields
+  if (!KEYSET_NAME_RE.test(keyset)) return fail('invalid_keyset_name', invalidKeysetNameText(keyset))
+  if (!FINGERPRINT_RE.test(fingerprint)) return fail('malformed', 'fingerprint is not 8 lowercase hex characters')
+  const payload = decodeBase64UrlStrict(payloadText)
+  if (!payload) return fail('malformed', 'payload is not canonical unpadded base64url')
+  if (payload.length < QF2_MIN_PAYLOAD_BYTES) {
+    return fail('malformed', `payload is ${payload.length} bytes; minimum is ${QF2_MIN_PAYLOAD_BYTES}`)
+  }
+
+  const kemCiphertext = payload.subarray(0, QF2_KEM_CIPHERTEXT_BYTES)
+  // 6. top bit of ct_X (payload byte 1119)
+  if ((kemCiphertext[QF2_KEM_CIPHERTEXT_BYTES - 1] & 0x80) !== 0) {
+    return fail('malformed', 'X25519 part of the KEM ciphertext has the top bit set')
+  }
+
+  return {
+    aad: new Uint8Array(Buffer.from(`${QF2_PREFIX}${keyset}:${fingerprint}:`, 'latin1')),
+    ciphertextAndTag: payload.subarray(QF2_KEM_CIPHERTEXT_BYTES),
+    fingerprint,
+    kemCiphertext,
+    keyset,
+    ok: true,
+  }
+}
+
+/** The X25519 part of an X-Wing ciphertext, ct_X (qf2 spec 3.2). */
+export const qf2EphemeralX25519 = (kemCiphertext: Uint8Array): Uint8Array =>
+  kemCiphertext.subarray(QF2_CT_X_OFFSET, QF2_KEM_CIPHERTEXT_BYTES)
+
+/** parseQf2Structure plus the small-order test on ct_X (qf2 spec 11.3). */
+export function parseQf2Keyless(value: unknown): Qf2KeylessParse {
+  const parsed = parseQf2Structure(value)
+  if (!parsed.ok) return parsed
+  if (isSmallOrder(qf2EphemeralX25519(parsed.kemCiphertext))) {
+    return fail('invalid_ephemeral_key', 'X25519 part of the KEM ciphertext is a point of small order')
+  }
+
+  return {fingerprint: parsed.fingerprint, keyset: parsed.keyset, ok: true}
+}
+
+export type SecretValueKeylessParse =
+  | {errorClass: Qf1KeylessErrorClass; format?: SecretFormat; ok: false; reason: string}
+  | {fingerprint: string; format: SecretFormat; keyset: string; ok: true}
+
+/**
+ * Any stored secret value, keylessly: dispatch on the prefix (qf2 spec 8).
+ * `qf2:` goes to the qf2 parser, everything else to the qf1 parser (so a
+ * later `qf<N>:` stays unsupported_version and anything else malformed).
+ */
+export function parseSecretValueKeyless(value: unknown): SecretValueKeylessParse {
+  if (typeof value === 'string' && value.startsWith(QF2_PREFIX)) {
+    const parsed = parseQf2Keyless(value)
+    return parsed.ok ? {...parsed, format: 'qf2'} : {...parsed, format: 'qf2'}
+  }
+
+  const parsed = parseQf1Keyless(value)
+  if (!parsed.ok) {
+    const versionless = parsed.errorClass === 'malformed' && typeof value === 'string' && !value.startsWith(QF1_PREFIX)
+    return versionless ? {...parsed, reason: 'value does not start with "qf1:" or "qf2:"'} : {...parsed, format: 'qf1'}
+  }
+
+  return {fingerprint: parsed.fingerprint, format: 'qf1', keyset: parsed.keyset, ok: true}
+}
+
 // ── Public key entries (spec 6.1) ───────────────────────────────────────
 
-export type PublicKeyEntryParse = {fingerprint: string; ok: true; publicKey: Uint8Array} | {ok: false; reason: string}
+export type PublicKeyEntryParse =
+  {fingerprint: string; format: SecretFormat; ok: true; publicKey: Uint8Array} | {ok: false; reason: string}
 
-/** Parse a `quonfig.json` public key entry; every failure is `invalid_key_entry`. */
+/** The qf1 rules for an X25519 public key (qf1 spec 6.1); a reason, or undefined when it passes. */
+function x25519PublicKeyProblem(u: Uint8Array): string | undefined {
+  if ((u[31] & 0x80) !== 0) return 'has the top bit set'
+  if (decodeLittleEndian(u) >= P) return 'is not canonical (u >= p)'
+  if (isSmallOrder(u)) return 'is a point of small order'
+  return undefined
+}
+
+/**
+ * FIPS 203 section 7.2 encapsulation key check, stated without ML-KEM (qf2
+ * spec 6.1): bytes 0-1151 are 768 12-bit little-endian coefficients, three
+ * bytes for each two, and every one is below q = 3329. Bytes 1152-1183 are
+ * unconstrained.
+ */
+export function mlkemEncapsulationKeyInRange(pkM: Uint8Array): boolean {
+  if (pkM.length !== QF2_PK_X_OFFSET) return false
+  for (let i = 0; i < 1152; i += 3) {
+    const c0 = pkM[i] | ((pkM[i + 1] & 0x0f) << 8)
+    const c1 = (pkM[i + 1] >> 4) | (pkM[i + 2] << 4)
+    if (c0 >= MLKEM_Q || c1 >= MLKEM_Q) return false
+  }
+
+  return true
+}
+
+/** qf2 spec 6.1: a `qf2-pub-` entry. */
+function parseQf2PublicKeyEntry(entry: string): PublicKeyEntryParse {
+  const body = entry.slice(QF2_PUBLIC_KEY_PREFIX.length)
+  const publicKey = body.length === QF2_PUBLIC_KEY_BODY_CHARS ? decodeBase64UrlStrict(body) : undefined
+  if (!publicKey || publicKey.length !== QF2_PUBLIC_KEY_BYTES) {
+    return {
+      ok: false,
+      reason: `is not "${QF2_PUBLIC_KEY_PREFIX}" followed by ${QF2_PUBLIC_KEY_BODY_CHARS} canonical base64url characters (${QF2_PUBLIC_KEY_BYTES} bytes)`,
+    }
+  }
+
+  if (!mlkemEncapsulationKeyInRange(publicKey.subarray(0, QF2_PK_X_OFFSET))) {
+    return {ok: false, reason: 'has an ML-KEM-768 coefficient that is not below 3329 (FIPS 203 section 7.2)'}
+  }
+
+  const xProblem = x25519PublicKeyProblem(publicKey.subarray(QF2_PK_X_OFFSET))
+  if (xProblem) return {ok: false, reason: `has an X25519 part that ${xProblem}`}
+  return {fingerprint: fingerprintOf(publicKey), format: 'qf2', ok: true, publicKey}
+}
+
+/** Parse a `quonfig.json` public key entry of either format; every failure is `invalid_key_entry`. */
 export function parsePublicKeyEntry(entry: unknown): PublicKeyEntryParse {
   if (typeof entry !== 'string') return {ok: false, reason: 'is not a string'}
-  if (!entry.startsWith(PUBLIC_KEY_PREFIX)) return {ok: false, reason: `does not start with "${PUBLIC_KEY_PREFIX}"`}
+  if (entry.startsWith(QF2_PUBLIC_KEY_PREFIX)) return parseQf2PublicKeyEntry(entry)
+  if (!entry.startsWith(PUBLIC_KEY_PREFIX)) {
+    return {ok: false, reason: `does not start with "${PUBLIC_KEY_PREFIX}" or "${QF2_PUBLIC_KEY_PREFIX}"`}
+  }
+
   const body = entry.slice(PUBLIC_KEY_PREFIX.length)
   const publicKey = body.length === PUBLIC_KEY_BODY_CHARS ? decodeBase64UrlStrict(body) : undefined
   if (!publicKey || publicKey.length !== 32) {
@@ -285,16 +454,15 @@ export function parsePublicKeyEntry(entry: unknown): PublicKeyEntryParse {
     }
   }
 
-  if ((publicKey[31] & 0x80) !== 0) return {ok: false, reason: 'has the top bit set'}
-  if (decodeLittleEndian(publicKey) >= P) return {ok: false, reason: 'is not canonical (u >= p)'}
-  if (isSmallOrder(publicKey)) return {ok: false, reason: 'is a point of small order'}
-  return {fingerprint: fingerprintOf(publicKey), ok: true, publicKey}
+  const problem = x25519PublicKeyProblem(publicKey)
+  if (problem) return {ok: false, reason: problem}
+  return {fingerprint: fingerprintOf(publicKey), format: 'qf1', ok: true, publicKey}
 }
 
 // ── quonfig.json `secrets` (spec 10.1, 11.1) ─────────────────────────────
 
-/** keyset name -> fingerprints of its valid public key entries. */
-export type KeysetRegistry = Map<string, Set<string>>
+/** keyset name -> fingerprint of each valid public key entry -> that key's format. */
+export type KeysetRegistry = Map<string, Map<string, SecretFormat>>
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -350,11 +518,11 @@ export function validateSecretsManifest(manifest: unknown, issues: ValidationIss
       }
     }
 
-    const fingerprints = new Set<string>()
+    const fingerprints = new Map<string, SecretFormat>()
     registry.set(name, fingerprints)
     const {publicKeys} = keyset
     if (!Array.isArray(publicKeys) || publicKeys.length === 0) {
-      error(`${where}.publicKeys must be a non-empty array of ${PUBLIC_KEY_PREFIX} entries`)
+      error(`${where}.publicKeys must be a non-empty array of ${PUBLIC_KEY_PREFIX} or ${QF2_PUBLIC_KEY_PREFIX} entries`)
       continue
     }
 
@@ -369,7 +537,7 @@ export function validateSecretsManifest(manifest: unknown, issues: ValidationIss
       const first = firstIndexByFingerprint.get(parsed.fingerprint)
       if (first === undefined) {
         firstIndexByFingerprint.set(parsed.fingerprint, index)
-        fingerprints.add(parsed.fingerprint)
+        fingerprints.set(parsed.fingerprint, parsed.format)
       } else {
         error(
           `${where}.publicKeys[${index}]: duplicate fingerprint ${parsed.fingerprint} (same as publicKeys[${first}])`,
@@ -500,7 +668,7 @@ export function validateSecretDocument(
       error(`${ctx}: decryptWith must not appear on a secret value; a qf1 value names its own keyset`)
     }
 
-    checkQf1Value(v.value, ctx, keysets, error)
+    checkSecretValue(v.value, ctx, keysets, error)
   }
 }
 
@@ -508,15 +676,16 @@ export function validateSecretDocument(
 export const SECRET_VALUE_HINT =
   'do not edit secrets/ values by hand: rewrite this value with `qfg set-default --secret` (a new secret is made with `qfg create --secret`)'
 
-function checkQf1Value(
+function checkSecretValue(
   value: unknown,
   ctx: string,
   keysets: KeysetRegistry | null,
   error: (message: string, suggestion?: string) => void,
 ): void {
-  const parsed = parseQf1Keyless(value)
+  const parsed = parseSecretValueKeyless(value)
   if (!parsed.ok) {
-    error(`${ctx}: qf1 ${parsed.errorClass}: ${parsed.reason}`, SECRET_VALUE_HINT)
+    // A value that is neither qf1 nor qf2 keeps the qf1 message prefix it always had.
+    error(`${ctx}: ${parsed.format ?? 'qf1'} ${parsed.errorClass}: ${parsed.reason}`, SECRET_VALUE_HINT)
     return
   }
 
@@ -533,47 +702,67 @@ function checkQf1Value(
     return
   }
 
-  if (!held.has(fingerprint)) {
+  const keyFormat = held.get(fingerprint)
+  if (keyFormat === undefined) {
     error(
-      `${ctx}: value is encrypted to keyset ${shownKeysetName(keyset)} fingerprint ${fingerprint}, which is not in quonfig.json secrets.keysets.${shownKeysetName(keyset)}.publicKeys (listed: [${[...held].join(', ')}])`,
+      `${ctx}: value is encrypted to keyset ${shownKeysetName(keyset)} fingerprint ${fingerprint}, which is not in quonfig.json secrets.keysets.${shownKeysetName(keyset)}.publicKeys (listed: [${[...held.keys()].join(', ')}])`,
       `Pull and re-encrypt the value to the keyset's current key; a retired key cannot be written to`,
+    )
+    return
+  }
+
+  // qf2 spec 11.3 / decision 14: a value's format must match its key's format.
+  if (keyFormat !== parsed.format) {
+    error(
+      `${ctx}: ${parsed.format} value is encrypted to keyset ${shownKeysetName(keyset)} fingerprint ${fingerprint}, which is a ${keyFormat} key; a value's format must match the format of the key it names`,
+      SECRET_VALUE_HINT,
     )
   }
 }
 
-// ── qf1 values outside secrets/ (spec 11.4, decision 36) ────────────────
+// ── qf1/qf2 values outside secrets/ (spec 11.4, decision 36; qf2 spec 11.4) ──
 
-const isQf1Prefixed = (value: unknown): boolean =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof (value as {value?: unknown}).value === 'string' &&
-  ((value as {value: string}).value as string).startsWith(QF1_PREFIX)
+/** The format whose prefix starts this rule value's string, or undefined. */
+const secretPrefixOf = (value: unknown): SecretFormat | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined
+  const text = (value as {value?: unknown}).value
+  if (typeof text !== 'string') return undefined
+  if (text.startsWith(QF1_PREFIX)) return 'qf1'
+  if (text.startsWith(QF2_PREFIX)) return 'qf2'
+  return undefined
+}
 
 /**
  * Outside `secrets/`, reject any rule value, weighted-value variant value or
- * top-level `variants[].value` whose value is a string starting `qf1:`.
+ * top-level `variants[].value` whose value is a string starting `qf1:` or
+ * `qf2:`.
  */
 export function checkNoQf1OutsideSecrets(raw: unknown, file: string, issues: ValidationIssue[]): void {
   const doc = (raw ?? {}) as RawDoc
-  const report = (ctx: string) =>
+  const check = (ctx: string, value: unknown) => {
+    const format = secretPrefixOf(value)
+    if (format) report(ctx, format)
+  }
+
+  const report = (ctx: string, format: SecretFormat) =>
     issues.push({
       file,
-      message: `${ctx}: qf1 values belong in secrets/`,
+      message: `${ctx}: ${format} values belong in secrets/`,
       severity: 'error',
       suggestion: `Store encrypted values as a secret (secrets/<key>.json), not in this document`,
     })
 
   for (const {ctx, value} of ruleValues(doc)) {
-    if (isQf1Prefixed(value)) report(ctx)
+    check(ctx, value)
     const v = value as {type?: unknown; value?: {weightedValues?: Array<{value?: unknown}>}} | undefined
     if (v?.type === 'weighted_values') {
       for (const [j, entry] of (v.value?.weightedValues ?? []).entries()) {
-        if (isQf1Prefixed(entry?.value)) report(`${ctx}.weightedValues[${j}]`)
+        check(`${ctx}.weightedValues[${j}]`, entry?.value)
       }
     }
   }
 
   for (const [i, variant] of (doc.variants ?? []).entries()) {
-    if (isQf1Prefixed(variant?.value)) report(`variants[${i}]`)
+    check(`variants[${i}]`, variant?.value)
   }
 }
