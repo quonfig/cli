@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0 - 2026-12-17
+
+- **feat(secrets): qfg reads and writes qf2 (X-Wing, post-quantum) secrets.** A `qf2:<KEYSET>:<fp>:...` value is decrypted with a `qf2-priv-` entry in the keyset's env var, looked up by keyset, format and fingerprint. A keyset may hold qf1 and qf2 keys side by side. `qfg secret set` (`create --secret`, `set-default --secret`) encrypts in the format of the keyset's write key. Errors use the same classes as the SDKs. (qfg-71so0.9)
+- **feat(secrets): `qfg keyset create` and `qfg keyset rotate start` always mint a qf2 key.** There is no flag for qf1. Help, the success text and `--json` (`format`) say so; the private entry starts `qf2-priv-`. (qfg-71so0.9)
+- **feat(secrets): `qfg keyset rotate finish` re-encrypts qf1 values to a qf2 key.** When the new key is qf2 it prints the minimum reader of each SDK and the runtime it needs: `@quonfig/node` 3.1.0 (Node 24.7+), `github.com/quonfig/sdk-go/v3` v3.1.0 (built with Go 1.24+), `quonfig` on PyPI 4.1.0 (cryptography 50+ on an OpenSSL with ML-KEM), `quonfig` on RubyGems 3.1.0 (openssl gem 4.1+ on OpenSSL 3.5+), `com.quonfig:sdk-java` 3.1.0 (a JDK with ML-KEM-768: Java 24+ or a 17/21 backport) and `Quonfig.Sdk` 3.1.0 (any supported .NET). `--json` adds `newFormat`. A finish onto a qf2 key cannot be undone for a runtime on an older SDK: its help says so. A value on the keyset in a format qfg cannot read now stops the finish instead of being skipped. (qfg-71so0.9)
+- **feat(secrets): `qfg keyset status` shows each key's format** (`qf1` or `qf2`; `format` in `--json`), and names a qf2 entry in the env var that this Node cannot use. (qfg-71so0.9)
+- **feat(verify): `qfg verify` and the Gitea push hook accept qf2.** `qf2-pub-` entries in `quonfig.json` and `qf2:` values in `secrets/` are checked (a qf2 payload must be at least 1136 bytes); a `qf2:` value outside `secrets/` is still refused. (qfg-71so0.9)
+- **qf2 needs Node 24.7 or later.** The cli still installs on Node 20.9+, and qf1 keeps working everywhere. On a Node without ML-KEM (probed at runtime), reading, writing or minting qf2 fails with `qf2 unsupported_runtime: ...; this needs Node 24.7 or later` and writes nothing. (qfg-71so0.9)
+- **fix(secrets): change-request views show a qf2 value as `[encrypted]`, and server error text is scrubbed of any `qf<N>:` value.** (qfg-71so0.9)
+
+**Upgrading:** anyone who creates or rotates a keyset with qfg 0.18.0 gets a qf2 key, and after `rotate finish` every value on that keyset is qf2. Every service that reads the keyset must first be on one of the SDK versions above, with its runtime; an older SDK cannot read any qf2 value. Existing qf1 keysets keep working unchanged until you rotate them.
+
 ## 0.17.0 - 2026-12-16
 
 - **docs: `qfg secret --help` points at `qfg keyset`.** The `secret` topic now only holds the old, hidden command names, so its help says to use `qfg keyset` and how to write a secret.
