@@ -5,6 +5,7 @@ import type {JsonObj} from '../../../result.js'
 import {APICommand} from '../../../index.js'
 import {KeysetCommandError, checkNewKeysetName} from '../../../secrets/keyset-admin.js'
 import {type RotateFinishPlan, planRotateFinish} from '../../../secrets/keyset-finish.js'
+import {qf2ReaderRequirements} from '../../../secrets/qf2-readers.js'
 import {
   cleanupQuietly,
   keysetWriteFailure,
@@ -57,7 +58,12 @@ Before applying, every runtime that reads the keyset must hold both private
 entries. After it, drop the old entry only as the success text describes.
 To undo while the old entry is still held: in a local copy of the workspace
 (qfg pull --dir <dir> makes one), run qfg pull, git revert the commit, then
-qfg push.`
+qfg push.
+
+A finish onto a qf2 (post-quantum) key re-encrypts qf1 values as qf2: after
+it, a runtime on an SDK release without qf2 support (the dry run lists the
+minimum versions) cannot read any value on the keyset, and a revert puts back
+qf1 values only while the old entry is still held.`
 
   static examples = [
     '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET_PROD',
@@ -138,19 +144,24 @@ qfg push.`
       filesChanged: plan.filesChanged,
       keyset: name,
       newFingerprint: plan.nextFingerprint,
+      newFormat: plan.nextFormat,
       oldFingerprint: plan.currentFingerprint,
       valuesRewrapped: plan.valuesRewrapped,
     }
     const shown = name
     const where = this.workspaceLabel ? ` in ${this.workspaceLabel}` : ''
     const counts = `${plural(plan.valuesRewrapped, 'value')} in ${plural(plan.filesChanged, 'secret')}`
+    // qf2 spec 12: a finish to a qf2 key is one-way for readers; say who can read the result.
+    const readers = plan.nextFormat === 'qf2' ? qf2ReaderRequirements(shown, this.config.version) : []
     if (commitSha === null) {
       const text = [
         `Dry run: finishing the rotation of ${shown}${where} would re-encrypt ${counts}`,
         `from key ${plan.currentFingerprint} to key ${plan.nextFingerprint}, and leave ${plan.nextFingerprint} as its only key.`,
         'Every value was decrypted and re-encrypted in memory and checked; nothing was written.',
         '',
-        `Before applying, every runtime that reads ${shown} must hold both private entries. Then run:`,
+        `Before applying, every runtime that reads ${shown} must hold both private entries.`,
+        ...readers,
+        'Then run:',
         `  qfg keyset rotate finish ${shown} --apply`,
       ].join('\n')
       return this.ok(text, json)
@@ -160,6 +171,7 @@ qfg push.`
       `${checkmark} Finished the rotation of ${shown}${where} (commit ${commitSha}).`,
       `Re-encrypted ${counts} to key ${plan.nextFingerprint}. No secret's value was changed.`,
       `${plan.nextFingerprint} is now the only key of ${shown}.`,
+      ...(readers.length > 0 ? ['', ...readers] : []),
       '',
       `Drop the old private entry (${plan.currentFingerprint}) from ${shown} on a runtime only once it serves config at or after this commit:`,
       '  - Runtimes that read config over the network: once they serve config from this commit or later',

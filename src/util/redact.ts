@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 
-import {parseQf1, shownKeysetName} from '../secrets/qf1.js'
+import {parseSecretHeader, shownKeysetName} from '../secrets/qf1.js'
 
 /**
  * Shared secret-redaction helper (qfg-38lp). Every CLI path that would show a
@@ -110,11 +110,11 @@ export const redactedDisplay = (summary: RedactedSummary): string => {
 
 type Json = unknown
 
-/** True for a string that parses as a qf1 value without a key (spec 3.5 steps 1-7). */
+/** True for a string that parses as a qf1 or qf2 value without a key (spec 3.5). */
 const isStructurallyQf1 = (value: unknown): boolean => {
-  if (typeof value !== 'string' || !value.startsWith('qf1:')) return false
+  if (typeof value !== 'string' || !(value.startsWith('qf1:') || value.startsWith('qf2:'))) return false
   try {
-    parseQf1(value)
+    parseSecretHeader(value)
     return true
   } catch {
     return false

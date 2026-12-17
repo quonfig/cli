@@ -27,7 +27,9 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
-import {encrypt, fingerprint, parsePrivateKeyEntry, publicKeyFromPrivate} from '../../src/secrets/qf1.js'
+import {keyFormat} from '../../src/secrets/key-formats.js'
+import {xwingMissing} from '../../src/secrets/xwing.js'
+import {encrypt} from '../../src/secrets/qf1.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {bareWorkspaceRepo, quonfigJson, testKey, tmpDir} from '../secrets/plumbing-fixtures.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
@@ -88,7 +90,7 @@ const server = setupServer(
   }),
 )
 
-const PRIV_RE = /qf1-priv-[\w-]{43}/g
+const PRIV_RE = /qf[12]-priv-[\w-]{43}/g
 const snapshotDirs = () =>
   fs
     .readdirSync(os.tmpdir())
@@ -106,10 +108,10 @@ function filesUnder(dir: string): string[] {
 
 /** No private entry in any request, the config home, or the given texts. */
 function noPrivateEntryOutside(...texts: string[]): void {
-  expect(JSON.stringify(state.requests)).to.not.match(/qf1-priv-/)
-  for (const t of texts) expect(t).to.not.match(/qf1-priv-/)
+  expect(JSON.stringify(state.requests)).to.not.match(/qf[12]-priv-/)
+  for (const t of texts) expect(t).to.not.match(/qf[12]-priv-/)
   for (const f of filesUnder(process.env.QUONFIG_CONFIG_HOME!)) {
-    expect(fs.readFileSync(f, 'utf8'), f).to.not.match(/qf1-priv-/)
+    expect(fs.readFileSync(f, 'utf8'), f).to.not.match(/qf[12]-priv-/)
   }
 }
 
@@ -132,6 +134,11 @@ const prodNew = testKey()
 const prodOld = testKey()
 const stray = testKey()
 const PLAIN = 'FAKE_KEYSETS_plaintext_0001'
+
+/** create-keyset mints qf2 (X-Wing); a Node below 24.7 refuses (tested in keyset.test.ts), so those tests skip there. */
+function needsMinting(this: Mocha.Context): void {
+  if (xwingMissing() !== undefined) this.skip()
+}
 
 describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
   this.timeout(60_000)
@@ -159,6 +166,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
   })
 
   describe('create-keyset', () => {
+    before(needsMinting)
     let restore: (() => void) | undefined
     afterEach(() => {
       restore?.()
@@ -187,15 +195,16 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
         // Printed exactly once, to stdout, and it is the key whose public half was committed.
         const printed = ctx.stdout.match(PRIV_RE) ?? []
         expect(printed).to.have.length(1)
-        const pub = publicKeyFromPrivate(parsePrivateKeyEntry(printed[0] as string))
-        const fp = fingerprint(pub)
+        // New keysets are qf2 (X-Wing): the committed public entry is the printed key's own.
+        const qf2 = keyFormat('qf2')
+        const fp = qf2.publicFingerprint(qf2.publicEntryOf(printed[0] as string))
         expect(push.message).to.equal(`qfg: secret create-keyset QUONFIG_KEYSET_PROD with key ${fp}`)
         expect(after.secrets.keysets.QUONFIG_KEYSET_PROD.publicKeys[0]).to.equal(publicEntry)
-        expect(Buffer.from(publicEntry.slice('qf1-pub-'.length), 'base64url').equals(Buffer.from(pub))).to.equal(true)
+        expect(publicEntry).to.equal(qf2.publicEntryOf(printed[0] as string))
 
         // Only after the push returned.
         expect(state.pushedAt).to.not.equal(undefined)
-        expect(state.pushedAt).to.not.match(/qf1-priv-/)
+        expect(state.pushedAt).to.not.match(/qf[12]-priv-/)
 
         expect(ctx.stdout).to.match(
           new RegExp(`Created keyset QUONFIG_KEYSET_PROD in workspace workspace-123 with key ${fp} \\(commit c{40}\\)`),
@@ -214,11 +223,21 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .command(['secret create-keyset', 'QUONFIG_KEYSET_PROD', '--json', '--print-private-key'])
       .it('--json returns the keyset, fingerprint, public key, private entry and commit', (ctx) => {
         const out = JSON.parse(ctx.stdout)
-        expect(Object.keys(out).sort()).to.deep.equal(['commitSha', 'fingerprint', 'keyset', 'privateKey', 'publicKey'])
+        expect(Object.keys(out).sort()).to.deep.equal([
+          'commitSha',
+          'fingerprint',
+          'format',
+          'keyset',
+          'privateKey',
+          'publicKey',
+        ])
         expect(out.keyset).to.equal('QUONFIG_KEYSET_PROD')
         expect(out.commitSha).to.equal('c'.repeat(40))
-        expect(out.privateKey).to.match(/^qf1-priv-[\w-]{43}$/)
-        expect(fingerprint(publicKeyFromPrivate(parsePrivateKeyEntry(out.privateKey)))).to.equal(out.fingerprint)
+        expect(out.privateKey).to.match(/^qf2-priv-[\w-]{43}$/)
+        expect(out.format).to.equal('qf2')
+        expect(keyFormat('qf2').publicFingerprint(keyFormat('qf2').publicEntryOf(out.privateKey))).to.equal(
+          out.fingerprint,
+        )
         const after = JSON.parse(pushes()[0].files[0].afterJson)
         expect(after.secrets.keysets.QUONFIG_KEYSET_PROD.publicKeys).to.deep.equal([out.publicKey])
         expect(ctx.stdout.match(PRIV_RE)).to.have.length(1)
@@ -325,6 +344,7 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
   })
 
   describe('create-keyset fix round', () => {
+    before(needsMinting)
     test
       .stdout()
       .stderr()
@@ -450,9 +470,11 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
       .command(['secret status'])
       .it('shows each keyset, what this machine holds, and values per key', (ctx) => {
         expect(pushes()).to.deep.equal([])
-        expect(ctx.stdout).to.match(new RegExp(`${dev.fingerprint}\\s+write key\\s+held here\\s+2 values`))
+        expect(ctx.stdout).to.match(new RegExp(`${dev.fingerprint}\\s+qf1\\s+write key\\s+held here\\s+2 values`))
         expect(ctx.stdout).to.contain('QUONFIG_KEYSET_PROD is not set on this machine')
-        expect(ctx.stdout).to.match(new RegExp(`${prodNew.fingerprint}\\s+write key\\s+not held here\\s+1 value`))
+        expect(ctx.stdout).to.match(
+          new RegExp(`${prodNew.fingerprint}\\s+qf1\\s+write key\\s+not held here\\s+1 value`),
+        )
         expect(ctx.stdout).to.contain(`1 value is not on the write key ${prodNew.fingerprint} (b)`)
         leakFree(ctx.stdout, ctx.stderr)
       })
@@ -481,8 +503,8 @@ describe('qfg secret create-keyset / status (qfg-mol-5l7.1)', function () {
         })
         expect(out.keysets[1].heldUndeclared).to.deep.equal([stray.fingerprint])
         expect(out.keysets[1].keys).to.deep.equal([
-          {fingerprint: prodNew.fingerprint, held: false, values: 1, writeKey: true},
-          {fingerprint: prodOld.fingerprint, held: true, values: 1, writeKey: false},
+          {fingerprint: prodNew.fingerprint, format: 'qf1', held: false, values: 1, writeKey: true},
+          {fingerprint: prodOld.fingerprint, format: 'qf1', held: true, values: 1, writeKey: false},
         ])
         expect(out).to.deep.include({
           invalidValues: [],

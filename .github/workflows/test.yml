@@ -57,7 +57,19 @@ jobs:
       - run: yarn prettier
       - run: yarn lint
       - run: yarn build
+      # The shared secrets vectors (qf1, qf2) live in integration-test-data.
+      # Pinned to a tag, as the SDKs pin it; checked out after prettier and
+      # lint so they never see it. test/secrets/qf2-vectors.test.ts fails,
+      # not skips, when the file is missing.
+      - name: Checkout integration-test-data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: quonfig/integration-test-data
+          path: .itd
+          ref: v2026.12.16.3 # qf2-vectors.json (qfg-71so0.9)
       - run: yarn test:ci
+        env:
+          QUONFIG_ITD_DIR: ${{ github.workspace }}/.itd
       - run: yarn oclif manifest
       - run: yarn oclif readme
       - name: Check for uncommitted changes

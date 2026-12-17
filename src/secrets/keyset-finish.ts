@@ -25,9 +25,9 @@
  */
 import {isDeepStrictEqual} from 'node:util'
 
-import {type KeyFormat, formatOfValue} from './key-formats.js'
+import {KEY_FORMATS, type KeyFormat, formatOfValue} from './key-formats.js'
 import {KeysetCommandError, planRotateFinishManifest} from './keyset-admin.js'
-import {type EnvLookup, Qf1Error, parseQf1, shownKeysetName} from './qf1.js'
+import {type EnvLookup, Qf1Error, parseSecretHeader, shownKeysetName} from './qf1.js'
 
 export type RotateFinishPlan = {
   current: string
@@ -39,6 +39,8 @@ export type RotateFinishPlan = {
   keyset: string
   next: string
   nextFingerprint: string
+  /** The format of `next`, the format every value is in after the finish. */
+  nextFormat: string
   valuesRewrapped: number
 }
 
@@ -159,9 +161,13 @@ export function planRotateFinish(
   const manifest = planRotateFinishManifest(input.quonfigJson, name)
   checkHeld(name, env, manifest)
   const shown = shownKeysetName(name)
-  const keysetPrefix = `qf1:${name}:`
-  const oldPrefix = `${keysetPrefix}${manifest.currentFingerprint}:`
-  const newPrefix = `${keysetPrefix}${manifest.nextFingerprint}:`
+  // A value of the keyset may be of either format (qf2 spec 10.2); old and new
+  // values carry the format of their own key (qf2 spec 12: finish re-encrypts
+  // across formats, a qf1 value to a qf2 next key).
+  const keysetPrefixes = KEY_FORMATS.map((f) => `${f.valuePrefix}${name}:`)
+  const mentionsKeyset = (text: string) => keysetPrefixes.some((p) => text.includes(p))
+  const oldPrefix = `${manifest.currentFormat.valuePrefix}${name}:${manifest.currentFingerprint}:`
+  const newPrefix = `${manifest.nextFormat.valuePrefix}${name}:${manifest.nextFingerprint}:`
   const encryptToNext = seams.encrypt ?? manifest.nextFormat.encrypt
   /** Values that cannot be re-encrypted (`<key> <scope> rule <n>: <reason>`), and whole files (`secrets/...`). */
   const failures: string[] = []
@@ -174,7 +180,7 @@ export function planRotateFinish(
     // Only secrets/<key>.json is a document the writer accepts; anything else
     // holding a value of the keyset cannot be rewrapped.
     if (!SECRET_FILE_RE.test(path)) {
-      if (text.includes(keysetPrefix)) {
+      if (mentionsKeyset(text)) {
         fileProblems.push(`${path} is not a secret document (secrets/<key>.json), so its values cannot be re-encrypted`)
       }
 
@@ -190,7 +196,7 @@ export function planRotateFinish(
     }
 
     if (!isPlainObject(doc)) {
-      if (text.includes(keysetPrefix)) fileProblems.push(`${path} is not a JSON object, so its values cannot be read`)
+      if (mentionsKeyset(text)) fileProblems.push(`${path} is not a JSON object, so its values cannot be read`)
       continue
     }
 
@@ -199,14 +205,14 @@ export function planRotateFinish(
     const failedBefore = failures.length
     let slotsToRewrap = 0
     for (const {rule, scope, value} of slotsOf(doc)) {
-      if (typeof value !== 'string' || !value.startsWith(keysetPrefix)) continue
+      if (typeof value !== 'string' || !keysetPrefixes.some((p) => value.startsWith(p))) continue
       const where = `${key} ${scope} rule ${rule}`
       let fp: string
       try {
-        fp = parseQf1(value).fingerprint
+        fp = parseSecretHeader(value).fingerprint
       } catch (error) {
         if (!(error instanceof Qf1Error)) throw error
-        failures.push(`${where}: qf1 ${error.code}`)
+        failures.push(`${where}: ${error.format} ${error.code}`)
         continue
       }
 
@@ -221,7 +227,7 @@ export function planRotateFinish(
         slotsToRewrap++
       } catch (error) {
         if (!(error instanceof Qf1Error)) throw error
-        failures.push(`${where}: qf1 ${error.code}`)
+        failures.push(`${where}: ${error.format} ${error.code}`)
       }
     }
 
@@ -275,6 +281,7 @@ export function planRotateFinish(
     keyset: name,
     next: manifest.next,
     nextFingerprint: manifest.nextFingerprint,
+    nextFormat: manifest.nextFormat.version,
     valuesRewrapped,
   }
 }

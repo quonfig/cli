@@ -2,9 +2,9 @@
  * The report behind `qfg keyset status` (bead qfg-mol-5l7.1; plan Round 3
  * "CLI UX"): per keyset declared in `quonfig.json`, its public keys in order
  * (the first is the write key), what THIS machine's env var for the keyset
- * holds, and how many `secrets/` values sit on each key. Values are counted
- * from their qf1 header (keyset and fingerprint, spec 3); nothing is
- * decrypted.
+ * holds, and how many `secrets/` values sit on each key, with each key's
+ * format (qf1 X25519 or qf2 X-Wing). Values are counted from their header
+ * (keyset and fingerprint, spec 3); nothing is decrypted.
  *
  * What this module reads from the environment: only `env[<name>]` for each
  * keyset `quonfig.json` declares with a valid name (spec 2), parsed to
@@ -12,7 +12,7 @@
  * entry position, never any part of the variable's value, a private key or
  * a plaintext.
  */
-import {type EnvLookup, Qf1Error, isQf1String, keysetEnvSummary, parseQf1, shownKeysetName} from './qf1.js'
+import {type EnvLookup, Qf1Error, isSecretString, keysetEnvSummary, parseSecretHeader, shownKeysetName} from './qf1.js'
 import {readWorkspaceKeysets} from './workspace-keysets.js'
 
 /** Where a value sits: its file, its key, the scope (`default` or an environment id) and the rule index. */
@@ -20,6 +20,8 @@ export type ValueLocation = {file: string; key: string; rule: number; scope: str
 
 export type KeyStatus = {
   fingerprint: string
+  /** The key's format: `qf1` (X25519) or `qf2` (X-Wing, post-quantum). */
+  format: string
   /** This machine's env var for the keyset holds this key. */
   held: boolean
   /** `secrets/` values encrypted to this key. */
@@ -31,8 +33,11 @@ export type KeyStatus = {
 /** What this machine's env var for a keyset holds: fingerprints, or why there are none. Never its content. */
 export type LocalState =
   | {entry?: number; state: 'unparseable'}
-  /** `skipped`: future-version entries (qf2, ...) the env var also holds, ignored by this qfg (spec 6.2). */
-  | {held: string[]; skipped?: Array<{entry: number; version: string}>; state: 'holds'}
+  /**
+   * `skipped`: future-version entries (qf3, ...) the env var also holds, ignored by this qfg (spec 6.2).
+   * `unusable`: positions of qf2 entries this Node cannot use (no ML-KEM; qf2 spec 9.4).
+   */
+  | {held: string[]; skipped?: Array<{entry: number; version: string}>; state: 'holds'; unusable?: number[]}
   | {state: 'unset'}
 
 export type KeysetStatus = {
@@ -114,8 +119,13 @@ function ruleValues(doc: Record<string, unknown>): Array<{rule: number; scope: s
 
 function localState(name: string, env: EnvLookup): LocalState {
   try {
-    const {held, skipped} = keysetEnvSummary(name, env[name])
-    return skipped.length > 0 ? {held, skipped, state: 'holds'} : {held, state: 'holds'}
+    const {held, skipped, unusable} = keysetEnvSummary(name, env[name])
+    return {
+      held,
+      ...(skipped.length > 0 ? {skipped} : {}),
+      state: 'holds',
+      ...(unusable.length > 0 ? {unusable} : {}),
+    }
   } catch (error) {
     if (!(error instanceof Qf1Error)) throw error
     if (error.code === 'keyset_missing') return {state: 'unset'}
@@ -155,17 +165,17 @@ export function secretStatus(input: SecretStatusInput, env: EnvLookup): SecretSt
 
     for (const {rule, scope, value} of ruleValues(doc)) {
       totalValues++
-      if (!isQf1String(value)) {
-        invalidValues.push({file, problem: 'not a qf1 value', rule, scope})
+      if (!isSecretString(value)) {
+        invalidValues.push({file, problem: 'not a qf1 or qf2 value', rule, scope})
         continue
       }
 
       let header: {fingerprint: string; keyset: string}
       try {
-        header = parseQf1(value)
+        header = parseSecretHeader(value)
       } catch (error) {
         if (!(error instanceof Qf1Error)) throw error
-        invalidValues.push({file, problem: `qf1 ${error.code}`, rule, scope})
+        invalidValues.push({file, problem: `${error.format} ${error.code}`, rule, scope})
         continue
       }
 
@@ -190,6 +200,7 @@ export function secretStatus(input: SecretStatusInput, env: EnvLookup): SecretSt
       heldUndeclared: held.filter((fp) => !ks.fingerprints.includes(fp)),
       keys: ks.fingerprints.map((fp) => ({
         fingerprint: fp,
+        format: ks.formats[fp] ?? 'qf1',
         held: held.includes(fp),
         values: onKeyset.get(fp)?.length ?? 0,
         writeKey: fp === writeKey,
@@ -257,10 +268,14 @@ function localLine(ks: KeysetStatus, all: KeysetStatus[]): string {
         declared.length === 0
           ? `  ${name} on this machine holds none of these keys`
           : `  ${name} on this machine holds ${declared.join(', ')}`
-      // Spec 6.2: future-version entries (qf2, ...) are ignored by this qfg; say so, by position only.
-      const future = (ks.local.skipped ?? []).map(
-        (s) => `; entry ${s.entry} is a future-version key (${s.version}), ignored`,
-      )
+      // Spec 6.2: future-version entries (qf3, ...) are ignored by this qfg; say so, by position only.
+      const future = [
+        ...(ks.local.skipped ?? []).map((s) => `; entry ${s.entry} is a future-version key (${s.version}), ignored`),
+        // qf2 spec 9.4: a qf2 entry this Node cannot use; its fingerprint needs ML-KEM to compute.
+        ...(ks.local.unusable ?? []).map(
+          (e) => `; entry ${e} is a qf2 key this Node ${process.versions.node} cannot use (needs Node 24.7 or later)`,
+        ),
+      ]
       if (ks.heldUndeclared.length === 0) return head + future.join('')
       // A key this keyset does not list may still be listed under another one; say which.
       const shown = ks.heldUndeclared.map((fp) => {
@@ -305,7 +320,7 @@ export function formatSecretStatus(report: SecretStatusReport): string {
     if (ks.keys.length === 0) lines.push('  no valid public key')
     for (const k of ks.keys) {
       lines.push(
-        `  ${k.fingerprint}  ${(k.writeKey ? 'write key' : '').padEnd(9)}  ${(k.held ? 'held here' : 'not held here').padEnd(13)}  ${plural(k.values, 'value')}`,
+        `  ${k.fingerprint}  ${k.format}  ${(k.writeKey ? 'write key' : '').padEnd(9)}  ${(k.held ? 'held here' : 'not held here').padEnd(13)}  ${plural(k.values, 'value')}`,
       )
     }
 
@@ -347,7 +362,7 @@ export function formatSecretStatus(report: SecretStatusReport): string {
   if (report.invalidValues.length > 0) {
     blocks.push(
       [
-        'Values in secrets/ that are not valid qf1:',
+        'Values in secrets/ that are not valid qf1 or qf2:',
         ...report.invalidValues.map((v) =>
           v.scope === 'variants'
             ? `  ${v.file} variant ${v.rule}: ${v.problem}`

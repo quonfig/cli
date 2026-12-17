@@ -3,7 +3,7 @@ import {Flags} from '@oclif/core'
 import {type Environment, getEnvironments} from '../api/get-environments.js'
 import {APICommand} from '../index.js'
 import {JsonObj} from '../result.js'
-import {isQf1String} from '../secrets/qf1.js'
+import {isSecretString} from '../secrets/qf1.js'
 import {qf1Summary, readQf1} from '../secrets/read-secret.js'
 import {openCommandSnapshot} from '../secrets/secret-command.js'
 import {redactedDisplay, redactedSummary} from '../util/redact.js'
@@ -549,7 +549,7 @@ Related commands:
           // qfg-38lp: a confidential (unencrypted) value is redacted, as in text mode.
           // A qf1 value shows its redacted display too, never the ciphertext.
           const valueToShow =
-            shownRule.value?.confidential || isQf1String(shownRule.value?.value)
+            shownRule.value?.confidential || isSecretString(shownRule.value?.value)
               ? this.redactedValue(shownRule.value)
               : shownRule.value.value
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -571,7 +571,7 @@ Related commands:
               // Extract just the value without formatting; a confidential
               // override is redacted, never the plaintext (qfg-r3a47).
               const overrideValue =
-                overrideRule.value?.confidential || isQf1String(overrideRule.value?.value)
+                overrideRule.value?.confidential || isSecretString(overrideRule.value?.value)
                   ? this.redactedValue(overrideRule.value)
                   : overrideRule.value.value
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -597,7 +597,7 @@ Related commands:
     // this machine holds the key. Decrypted for that only, never shown.
     // The read's message is not shown (info displays the error class only),
     // so no key is passed for it.
-    if (isQf1String(raw)) return redactedDisplay(qf1Summary(raw, readQf1('', raw, process.env)))
+    if (isSecretString(raw)) return redactedDisplay(qf1Summary(raw, readQf1('', raw, process.env)))
     if (value.confidential) return redactedDisplay(redactedSummary({plaintext: text}))
     return undefined
   }

@@ -9,7 +9,7 @@
  * fingerprints and entry positions only, never a key or the plaintext.
  */
 import {type RedactedSummary, redactedSummary} from '../util/redact.js'
-import {type EnvLookup, Qf1Error, decrypt, isQf1String, parseQf1} from './qf1.js'
+import {type EnvLookup, Qf1Error, decrypt, isSecretString, parseSecretHeader} from './qf1.js'
 
 /** The parts of an evaluated row (app-quonfig evaluate, sdk-node raw match) that classify it. */
 export type ClassifiableRow = {key?: string; metadata?: {type?: string}; type?: string; value?: unknown}
@@ -21,7 +21,7 @@ export type ClassifiableRow = {key?: string; metadata?: {type?: string}; type?: 
  * only be a secret, and ciphertext must never be handed on as the value.
  */
 export function isQf1Row(row: ClassifiableRow): boolean {
-  return row.type === 'secret' || row.metadata?.type === 'secret' || isQf1String(row.value)
+  return row.type === 'secret' || row.metadata?.type === 'secret' || isSecretString(row.value)
 }
 
 export type Qf1Read =
@@ -40,7 +40,7 @@ export type Qf1Read =
 /** Where a qf1 string says it is encrypted to, or nothing for a value that does not parse. */
 function target(value: string): {keyFingerprint?: string; keyset?: string} {
   try {
-    const {fingerprint, keyset} = parseQf1(value)
+    const {fingerprint, keyset} = parseSecretHeader(value)
     return {keyFingerprint: fingerprint, keyset}
   } catch {
     return {}

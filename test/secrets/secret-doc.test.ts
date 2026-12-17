@@ -102,7 +102,7 @@ describe('secret documents (spec 10.2, qfg-mol-hle)', () => {
     expect(v.type).to.equal('string')
     expect(v.confidential).to.equal(true)
     for (const bad of ['plaintext', 'qf1:HOME:00000000:AAAA', 'qf2:x', '']) {
-      expect(refusal(() => secretValue(bad)).message).to.match(/^a secret value must be a qf1 string/)
+      expect(refusal(() => secretValue(bad)).message).to.match(/^a secret value must be a qf1 or qf2 string/)
     }
 
     expect(refusal(() => secretValue('SENTINEL-PLAINTEXT-123')).message).to.not.include('SENTINEL')
@@ -281,7 +281,7 @@ describe('the writer can never produce a shape spec 10.2 / decision 24 forbids (
       (d) => {
         d.default.rules[0].value.value = 'hunter2-SENTINEL'
       },
-      /qf1 string/,
+      /qf1 or qf2 string/,
     ],
     [
       'qf1 in a variant-less env rule with a bad keyset',
@@ -293,7 +293,7 @@ describe('the writer can never produce a shape spec 10.2 / decision 24 forbids (
           },
         ]
       },
-      /qf1 string/,
+      /qf1 or qf2 string/,
     ],
     [
       'type config',

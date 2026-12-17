@@ -10,7 +10,9 @@
  */
 import {expect} from 'chai'
 
+import {keyFormat} from '../../src/secrets/key-formats.js'
 import {encrypt} from '../../src/secrets/qf1.js'
+import {setXwingProbeForTesting, xwingMissing} from '../../src/secrets/xwing.js'
 import {formatSecretStatus, secretStatus} from '../../src/secrets/keyset-status.js'
 import {quonfigJson, testKey} from './plumbing-fixtures.js'
 
@@ -98,11 +100,11 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
     const report = secretStatus({documents: documents(), quonfigJson: MANIFEST}, ENV_ALL)
     expect(report.keysets.map((k) => k.name)).to.deep.equal(['QUONFIG_KEYSET', 'QUONFIG_KEYSET_PROD'])
     expect(report.keysets[0].keys).to.deep.equal([
-      {fingerprint: dev.fingerprint, held: true, values: 2, writeKey: true},
+      {fingerprint: dev.fingerprint, format: 'qf1', held: true, values: 2, writeKey: true},
     ])
     expect(report.keysets[1].keys).to.deep.equal([
-      {fingerprint: prodNew.fingerprint, held: true, values: 1, writeKey: true},
-      {fingerprint: prodOld.fingerprint, held: true, values: 2, writeKey: false},
+      {fingerprint: prodNew.fingerprint, format: 'qf1', held: true, values: 1, writeKey: true},
+      {fingerprint: prodOld.fingerprint, format: 'qf1', held: true, values: 2, writeKey: false},
     ])
     expect(report.keysets[1].writeKey).to.equal(prodNew.fingerprint)
     expect(report.keysets[1].valuesOffWriteKey).to.equal(2)
@@ -196,7 +198,7 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
     expect(report.valuesOnUndeclaredKeysets).to.equal(1)
     expect(report.valuesOnUndeclaredKeys).to.equal(1)
     expect(report.invalidValues).to.deep.equal([
-      {file: 'secrets/d.json', problem: 'not a qf1 value', rule: 0, scope: 'default'},
+      {file: 'secrets/d.json', problem: 'not a qf1 or qf2 value', rule: 0, scope: 'default'},
       {file: 'secrets/d.json', problem: 'qf1 malformed', rule: 1, scope: 'default'},
     ])
     expect(report.totalValues).to.equal(9)
@@ -230,9 +232,9 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
       secretStatus({documents: documents(), quonfigJson: MANIFEST}, {QUONFIG_KEYSET: dev.privateEntry}),
     )
     expect(text).to.contain('QUONFIG_KEYSET\n')
-    expect(text).to.match(new RegExp(`${dev.fingerprint}\\s+write key\\s+held here\\s+2 values`))
+    expect(text).to.match(new RegExp(`${dev.fingerprint}\\s+qf1\\s+write key\\s+held here\\s+2 values`))
     expect(text).to.contain('QUONFIG_KEYSET_PROD is not set on this machine')
-    expect(text).to.match(new RegExp(`${prodOld.fingerprint}\\s+not held here\\s+2 values`))
+    expect(text).to.match(new RegExp(`${prodOld.fingerprint}\\s+qf1\\s+not held here\\s+2 values`))
     expect(text).to.contain(`2 values are not on the write key ${prodNew.fingerprint} (b)`)
     expect(text).to.contain('qfg set-default <key> --secret')
     expect(text).to.contain(
@@ -242,7 +244,7 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
       `QUONFIG_KEYSET_PROD ${stray.fingerprint}: 1 value, key not in its publicKeys (c production rule 0)`,
     )
     expect(text).to.contain('1 value on keysets not declared in quonfig.json')
-    expect(text).to.contain('secrets/d.json default rule 0: not a qf1 value')
+    expect(text).to.contain('secrets/d.json default rule 0: not a qf1 or qf2 value')
     noLeaks(text)
   })
 
@@ -337,5 +339,44 @@ describe('qfg secret status report (qfg-mol-5l7.1)', () => {
     const report = secretStatus({documents: new Map(), quonfigJson: manifest}, {})
     expect(report.problems.length).to.be.greaterThan(0)
     expect(formatSecretStatus(report)).to.contain('quonfig.json')
+  })
+})
+
+describe('qfg keyset status with a qf2 key (qfg-71so0.9)', () => {
+  const runs = xwingMissing() === undefined
+  afterEach(() => setXwingProbeForTesting())
+
+  it('shows each key with its format, and counts qf2 values on the qf2 key', function () {
+    if (!runs) this.skip()
+    const minted = keyFormat('qf2').mint(new Set([prodOld.fingerprint]))
+    const manifest = quonfigJson({QUONFIG_KEYSET_PROD: {publicKeys: [minted.publicEntry, prodOld.publicEntry]}})
+    const v = encrypt({keyset: 'QUONFIG_KEYSET_PROD', plaintext: PLAIN, recipient: minted.publicEntry})
+    const docs = new Map([
+      ['secrets/a.json', JSON.stringify({default: {rules: [{criteria: always, value: value(v)}]}, environments: []})],
+    ])
+    const report = secretStatus(
+      {documents: docs, quonfigJson: manifest},
+      {QUONFIG_KEYSET_PROD: `${prodOld.privateEntry},${minted.privateEntry}`},
+    )
+    expect(report.keysets[0].keys).to.deep.equal([
+      {fingerprint: minted.fingerprint, format: 'qf2', held: true, values: 1, writeKey: true},
+      {fingerprint: prodOld.fingerprint, format: 'qf1', held: true, values: 0, writeKey: false},
+    ])
+    const text = formatSecretStatus(report)
+    expect(text).to.match(new RegExp(`${minted.fingerprint}\\s+qf2\\s+write key\\s+held here\\s+1 value`))
+    expect(text).to.not.contain(minted.privateEntry.slice(9))
+  })
+
+  it('on a Node without ML-KEM, a qf2 entry in the env var is named by position as not usable', function () {
+    if (!runs) this.skip()
+    const minted = keyFormat('qf2').mint(new Set([prodOld.fingerprint]))
+    const manifest = quonfigJson({QUONFIG_KEYSET_PROD: {publicKeys: [prodOld.publicEntry]}})
+    setXwingProbeForTesting(false)
+    const report = secretStatus(
+      {documents: new Map(), quonfigJson: manifest},
+      {QUONFIG_KEYSET_PROD: `${prodOld.privateEntry},${minted.privateEntry}`},
+    )
+    expect(report.keysets[0].local).to.deep.include({held: [prodOld.fingerprint], state: 'holds', unusable: [2]})
+    expect(formatSecretStatus(report)).to.contain('entry 2 is a qf2 key this Node')
   })
 })

@@ -173,7 +173,7 @@ function derivedSecrets(value: string, env: Env): Uint8Array[] {
     const parsed = parseQf1(value)
     const raw = Object.hasOwn(env, parsed.keyset) ? env[parsed.keyset] : undefined
     const key = parseKeysetEnv(parsed.keyset, raw).get(parsed.fingerprint)
-    if (!key) return []
+    if (!key || key.format !== 'qf1') return []
     const S = x25519(key.privateKey, parsed.ephemeralPublicKey)
     if (S.every((x) => x === 0)) return []
     const d = deriveKeyAndNonce(S, parsed.ephemeralPublicKey, key.publicKey)

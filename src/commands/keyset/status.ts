@@ -18,10 +18,11 @@ the bad entry by position only.
 When a keyset has more than one public key, it says "rotation in progress",
 with the current and pending fingerprints and the next step.
 
-Values are counted from their qf1 header (keyset and key fingerprint);
+Each key shows its format: qf1 (X25519) or qf2 (X-Wing, post-quantum).
+Values are counted from their header (keyset and key fingerprint);
 nothing is decrypted. It flags values on a keyset or key that quonfig.json
-does not list, values that are not valid qf1, and values not on the write
-key.
+does not list, values that are not valid qf1 or qf2, and values not on the
+write key.
 
 It never prints a private key, any part of an env var's value, or a secret
 value, and it writes nothing.`

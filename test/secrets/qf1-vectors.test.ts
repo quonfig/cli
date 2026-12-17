@@ -42,8 +42,8 @@ import {
   publicKeyFromPrivate,
 } from '../../src/secrets/qf1.js'
 
-/** SHA-256 of project/plans/secrets-qf1/vectors.json as approved (Gate A, 2026-11-24, project 7449be4). */
-const APPROVED_VECTORS_SHA256 = 'a0e8bbaf8f2f990ab2811c34353737457759e039f26336d8e7e2d69a95e9e5c6'
+/** SHA-256 of project/plans/secrets-qf1/vectors.json as approved (Gate A, 2026-11-24, project 7449be4), with the qf3 stand-in of project b4cbcd9 (equal to ITD tests/secrets/qf1-vectors.json). */
+const APPROVED_VECTORS_SHA256 = 'b79a7b94c0d3f003b98e0dff75f4387558b017b971c21ca80fb4e13e6b91a15b'
 
 type Env = Record<string, string>
 type Positive = {

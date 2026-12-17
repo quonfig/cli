@@ -32,7 +32,7 @@ import {
   upsertEnvRules,
   upsertFallbackRule,
 } from '../util/rules.js'
-import {Qf1Error, isQf1String, parseQf1} from './qf1.js'
+import {Qf1Error, isSecretString, parseSecretHeader} from './qf1.js'
 
 export const SECRETS_DIR = 'secrets'
 export const STORED_CONFIG_SCHEMA_URL = 'https://api.quonfig.com/schemas/v1/stored-config.json'
@@ -102,16 +102,16 @@ export function newSecretDocument(key: string, options: {access?: string} = {}):
   }
 }
 
-/** The stored form of one encrypted value. Accepts only a well-formed qf1 string (as `encrypt` returns). */
+/** The stored form of one encrypted value. Accepts only a well-formed qf1 or qf2 string (as `encrypt` returns). */
 export function secretValue(qf1: string): SecretValue {
   try {
-    if (!isQf1String(qf1)) throw new SecretDocumentError('')
-    parseQf1(qf1)
+    if (!isSecretString(qf1)) throw new SecretDocumentError('')
+    parseSecretHeader(qf1)
   } catch (error) {
     if (!(error instanceof SecretDocumentError || error instanceof Qf1Error)) throw error
     // Never echo the input: a caller could have passed plaintext by mistake.
-    const why = error instanceof Qf1Error ? ` (qf1 ${error.code})` : ''
-    throw new SecretDocumentError(`a secret value must be a qf1 string from encrypt${why}`)
+    const why = error instanceof Qf1Error ? ` (${error.format} ${error.code})` : ''
+    throw new SecretDocumentError(`a secret value must be a qf1 or qf2 string from encrypt${why}`)
   }
 
   return {type: 'string', value: qf1, confidential: true}
@@ -194,9 +194,9 @@ function scopes(doc: Pick<SecretDocument, 'default' | 'environments'>): Array<{r
 
 const qf1Of = (value: unknown): undefined | {fingerprint: string; keyset: string; value: string} => {
   const v = isPlainObject(value) ? value.value : undefined
-  if (!isQf1String(v)) return undefined
+  if (!isSecretString(v)) return undefined
   try {
-    const {fingerprint, keyset} = parseQf1(v)
+    const {fingerprint, keyset} = parseSecretHeader(v)
     return {fingerprint, keyset, value: v}
   } catch {
     return undefined
@@ -276,7 +276,7 @@ export function assertWritableSecretDocument(doc: unknown): asserts doc is Secre
       if (value.type !== 'string') refuse(`${where}: a secret value must have type "string"`)
       if (value.confidential !== true) refuse(`${where}: a secret value must set confidential: true`)
       const parsed = qf1Of(value)
-      if (!parsed) refuse(`${where}: the value is not a qf1 string`)
+      if (!parsed) refuse(`${where}: the value is not a qf1 or qf2 string`)
     }
   }
 }

@@ -1,5 +1,5 @@
 // TEST-ONLY COPY, NON-NORMATIVE. Vendored from the Quonfig project repo,
-// plans/secrets-qf1/generate-vectors.mjs at commit c4db790 (bead qfg-0wbpl.1; first vendored at 7449be4, qfg-8seuf.2), for the cli's
+// plans/secrets-qf1/generate-vectors.mjs at commit b4cbcd9 (qf3 stand-in, bead qfg-71so0.9; first vendored at 7449be4, qfg-8seuf.2), for the cli's
 // qf1 known-answer tests (bead qfg-mol-hle). The normative text is the spec,
 // project/plans/secrets-qf1-spec.md. Not compiled (tsc includes src/ only) and
 // not published (package.json "files" is /bin, /dist, /oclif.manifest.json).
@@ -214,24 +214,26 @@ export function buildVectors() {
   // matters to a qf1 reader; the body is any run of base64url characters and
   // is never decoded, so it is longer than a qf1 body on purpose.
   const futureBody = (label) => qf1.b64urlEncode(Buffer.concat([sha256(`qf1 test vector future entry: ${label}`), sha256(`qf1 test vector future entry 2: ${label}`)]))
-  const qf2Entry = `qf2-priv-${futureBody('qf2')}`
+  // The stand-in is qf3: qf2 is a real format since the qf2 spec (its section
+  // 16 item 7). The body keeps its original 'qf2' label so it is unchanged.
+  const qf3Entry = `qf3-priv-${futureBody('qf2')}`
   const qf10Entry = `qf10-priv-${futureBody('qf10')}`
   decryptOnly.push(
     {
       name: 'env-future-entry-after-qf1-key',
       ciphertext: byName['short-ascii'].ciphertext,
-      env: {...positiveEnv, QUONFIG_KEYSET_TEST: `${kTest.privateKeyEntry},${qf2Entry}`},
+      env: {...positiveEnv, QUONFIG_KEYSET_TEST: `${kTest.privateKeyEntry},${qf3Entry}`},
       plaintext: 'hello',
       plaintextHex: hex(Buffer.from('hello')),
-      note: 'the env var also holds a well-formed qf2-priv- entry (a later key format); it is skipped with a warning and the qf1 key decrypts. MUST decrypt.',
+      note: 'the env var also holds a well-formed qf3-priv- entry (a later key format); it is skipped with a warning and the qf1 key decrypts. MUST decrypt.',
     },
     {
       name: 'env-future-entry-before-qf1-key',
       ciphertext: byName['short-ascii'].ciphertext,
-      env: {...positiveEnv, QUONFIG_KEYSET_TEST: `${qf2Entry}, ${kTest.privateKeyEntry}`},
+      env: {...positiveEnv, QUONFIG_KEYSET_TEST: `${qf3Entry}, ${kTest.privateKeyEntry}`},
       plaintext: 'hello',
       plaintextHex: hex(Buffer.from('hello')),
-      note: 'as env-future-entry-after-qf1-key with the qf2 entry first: order does not matter. MUST decrypt.',
+      note: 'as env-future-entry-after-qf1-key with the qf3 entry first: order does not matter. MUST decrypt.',
     },
     {
       name: 'env-future-entry-qf10',
@@ -262,7 +264,9 @@ export function buildVectors() {
   const reject = (name, ciphertext, expectedError, note, env = positiveEnv) => neg(name, ciphertext, expectedError, note, env, true)
 
   // Grammar
-  neg('version-qf2', 'qf2' + hello.ciphertext.slice(3), 'unsupported_version', 'a later format version; refuse it, do not guess')
+  // qf3, not qf2: qf2 is a real format since the qf2 spec, and a qf2-capable
+  // reader gives 'malformed' for a qf2 value this short (qf2 spec 16 item 7).
+  neg('version-qf3', 'qf3' + hello.ciphertext.slice(3), 'unsupported_version', 'a later format version; refuse it, do not guess')
   reject('version-uppercase', 'QF1' + hello.ciphertext.slice(3), 'malformed', 'the version prefix is case-sensitive')
   neg('legacy-ct-iv-tag', 'deadbeef--00112233445566778899aabb--00112233445566778899aabbccddeeff', 'malformed', 'the old format is not read')
   neg('too-few-fields', `qf1:QUONFIG_KEYSET_TEST:${helloFp}`, 'malformed', 'three fields')
@@ -352,7 +356,7 @@ export function buildVectors() {
   }
   neg('keyset-only-future-entries', hello.ciphertext, 'key_not_held', 'every entry is a later key format: the keyset is present and holds no qf1 key, so the value is key_not_held with an empty held list (not keyset_missing, not keyset_invalid)', {
     ...positiveEnv,
-    QUONFIG_KEYSET_TEST: `${qf2Entry},${qf10Entry}`,
+    QUONFIG_KEYSET_TEST: `${qf3Entry},${qf10Entry}`,
   })
   const otherWhitespace = [
     {label: 'vertical-tab', ch: '\u000b'},
@@ -559,18 +563,18 @@ export function buildVectors() {
       name: 'env-future-entry-skipped',
       kind: 'envValue',
       keyset: 'QUONFIG_KEYSET_TEST',
-      input: `${qf2Entry},${kTest.privateKeyEntry},\n${qf10Entry}`,
+      input: `${qf3Entry},${kTest.privateKeyEntry},\n${qf10Entry}`,
       expectedFingerprints: [kTest.fingerprint],
-      expectedSkipped: [{position: 1, version: 'qf2'}, {position: 3, version: 'qf10'}],
+      expectedSkipped: [{position: 1, version: 'qf3'}, {position: 3, version: 'qf10'}],
       note: 'future-version entries are skipped, listed by 1-based position and version prefix for the one warning (never by body)',
     },
     {
       name: 'env-only-future-entries',
       kind: 'envValue',
       keyset: 'QUONFIG_KEYSET_TEST',
-      input: qf2Entry,
+      input: qf3Entry,
       expectedFingerprints: [],
-      expectedSkipped: [{position: 1, version: 'qf2'}],
+      expectedSkipped: [{position: 1, version: 'qf3'}],
       note: 'present with zero qf1 keys: not keyset_missing; a qf1 value on it fails key_not_held',
     },
     ...notFuture.map(({label, entry}) => ({

@@ -8,7 +8,7 @@
  * and printed by the command, after the write succeeded; it never reaches
  * this module, a file, an error or a commit.
  */
-import {type KeyFormat, formatOfPublicEntry} from './key-formats.js'
+import {type KeyFormat, MINT_FORMAT, formatOfPublicEntry} from './key-formats.js'
 import {KEYSET_NAME_RE, invalidKeysetNameText, shownKeysetName} from './qf1.js'
 
 /** A refusal before anything was written, with the text to show (names only, never a key). */
@@ -161,9 +161,11 @@ export type RotateStartPlan = {
   /** `publicKeys[0]`, the write key, which stays the write key. */
   current: string
   currentFingerprint: string
+  /** The write key's format. */
+  currentFormat: KeyFormat
   /** Every fingerprint in the keyset now: the new key must not collide with one (spec 4). */
   fingerprints: ReadonlySet<string>
-  /** The format to mint the pending key in: the write key's (no --alg yet). */
+  /** The format to mint the pending key in: always MINT_FORMAT, qf2 (qf2 spec 12, no flag). */
   format: KeyFormat
 }
 
@@ -188,8 +190,9 @@ export function planRotateStart(quonfigJsonText: string | undefined, name: strin
   return {
     current: publicKeys[0],
     currentFingerprint: first.fingerprint,
+    currentFormat: first.format,
     fingerprints: new Set([first.fingerprint]),
-    format: first.format,
+    format: MINT_FORMAT,
   }
 }
 
