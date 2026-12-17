@@ -24,9 +24,11 @@ import {setupServer} from 'msw/node'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import {pathToFileURL} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 
-import {decrypt, encrypt, fingerprint, parsePrivateKeyEntry, publicKeyFromPrivate} from '../../src/secrets/qf1.js'
+import {formatOfPrivateEntry} from '../../src/secrets/key-formats.js'
+import {setXwingProbeForTesting, xwingMissing} from '../../src/secrets/xwing.js'
+import {decrypt, encrypt} from '../../src/secrets/qf1.js'
 import {resetClientCache} from '../../src/util/get-client.js'
 import {bareWorkspaceRepo, quonfigJson, testKey, tmpDir} from '../secrets/plumbing-fixtures.js'
 import {cleanupTestAuth, setupTestAuth} from '../test-auth-helper.js'
@@ -89,7 +91,7 @@ const server = setupServer(
   }),
 )
 
-const PRIV_RE = /qf1-priv-[\w-]{43}/g
+const PRIV_RE = /qf[12]-priv-[\w-]{43}/g
 const snapshotDirs = () =>
   fs
     .readdirSync(os.tmpdir())
@@ -114,11 +116,11 @@ const keyPath = (name: string) => path.join(keyDir, name)
 
 /** No private entry in any request, the config home, the key dir (except `allowed`), or the given texts. */
 function noPrivateEntryOutside(texts: string[], allowed?: string): void {
-  expect(JSON.stringify(state.requests)).to.not.match(/qf1-priv-/)
-  for (const t of texts) expect(t).to.not.match(/qf1-priv-/)
+  expect(JSON.stringify(state.requests)).to.not.match(/qf[12]-priv-/)
+  for (const t of texts) expect(t).to.not.match(/qf[12]-priv-/)
   for (const f of [...filesUnder(process.env.QUONFIG_CONFIG_HOME!), ...filesUnder(keyDir)]) {
     if (f === allowed) continue
-    expect(fs.readFileSync(f, 'utf8'), f).to.not.match(/qf1-priv-/)
+    expect(fs.readFileSync(f, 'utf8'), f).to.not.match(/qf[12]-priv-/)
   }
 }
 
@@ -144,8 +146,9 @@ function stdoutIsTerminal(value: boolean): () => void {
   }
 }
 
-const pubOfPriv = (entry: string) => publicKeyFromPrivate(parsePrivateKeyEntry(entry))
-const pubEntryOf = (entry: string) => `qf1-pub-${Buffer.from(pubOfPriv(entry)).toString('base64url')}`
+/** The public entry of a minted private entry, in its own format (new keys are qf2). */
+const pubEntryOf = (entry: string) => formatOfPrivateEntry(entry)!.publicEntryOf(entry)
+const fpOfPriv = (entry: string) => formatOfPrivateEntry(entry)!.publicFingerprint(pubEntryOf(entry))
 
 const dev = testKey()
 const current = testKey()
@@ -202,6 +205,17 @@ const secretDoc = (key: string, recipient: string) =>
     variants: [],
   })
 
+/**
+ * keyset create and rotate start mint qf2 (X-Wing; qfg-71so0.9). A Node
+ * below 24.7 has no ML-KEM and refuses before anything else: the tests that
+ * mint skip there, and 'on a Node without ML-KEM' tests the refusal on every
+ * Node by forcing the built module's probe.
+ */
+const MINTS = xwingMissing() === undefined
+function needsMinting(this: Mocha.Context): void {
+  if (!MINTS) this.skip()
+}
+
 describe('qfg keyset (qfg-mol-5l7.2)', function () {
   this.timeout(60_000)
   let dirsBefore: string[] = []
@@ -239,6 +253,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
   const spy = () => restores.push(spyStdout())
 
   describe('keyset create', () => {
+    before(needsMinting)
     test
       .stdout()
       .stderr()
@@ -253,7 +268,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
         const printed: string[] = [...(ctx.stdout.match(PRIV_RE) ?? [])]
         expect(printed).to.have.length(1)
         expect(after.secrets.keysets.QUONFIG_KEYSET_STAGING.publicKeys).to.deep.equal([pubEntryOf(printed[0])])
-        expect(state.pushedAt).to.not.match(/qf1-priv-/)
+        expect(state.pushedAt).to.not.match(/qf[12]-priv-/)
         expect(ctx.stdout).to.contain('Created keyset QUONFIG_KEYSET_STAGING')
         expect(ctx.stderr).to.not.contain('not a terminal')
         expect(ctx.stderr).to.not.contain('deprecated')
@@ -305,7 +320,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
         .it(`--private-key-file: the entry is in the file (0600) and nowhere else${json ? ' (--json)' : ''}`, (ctx) => {
           expect(pushes()).to.have.length(1)
           const content = fs.readFileSync(keyFile, 'utf8')
-          expect(content).to.match(/^qf1-priv-[\w-]{43}\n$/)
+          expect(content).to.match(/^qf2-priv-[\w-]{43}\n$/)
           if (POSIX_MODES) expect(fs.statSync(keyFile).mode & 0o777).to.equal(0o600)
           const entry = content.trim()
           const after = JSON.parse(pushes()[0].files[0].afterJson)
@@ -315,12 +330,13 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
             expect(Object.keys(out).sort()).to.deep.equal([
               'commitSha',
               'fingerprint',
+              'format',
               'keyset',
               'privateKeyFile',
               'publicKey',
             ])
             expect(out.privateKeyFile).to.equal(keyFile)
-            expect(out.fingerprint).to.equal(fingerprint(pubOfPriv(entry)))
+            expect(out.fingerprint).to.equal(fpOfPriv(entry))
           } else {
             expect(ctx.stdout).to.contain(`Private key entry for QUONFIG_KEYSET_STAGING written to ${keyFile}`)
             expect(ctx.stdout).to.contain('env var QUONFIG_KEYSET_STAGING')
@@ -399,6 +415,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
   })
 
   describe('deprecated aliases', () => {
+    before(needsMinting)
     for (const json of [false, true]) {
       test
         .stdout()
@@ -441,6 +458,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
   })
 
   describe('keyset rotate start', () => {
+    before(needsMinting)
     test
       .stdout()
       .stderr()
@@ -462,11 +480,11 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
         const newPub = pubEntryOf(printed[0])
         expect(after.secrets.keysets[KS].publicKeys).to.deep.equal([current.publicEntry, newPub])
         expect(after.secrets.keysets.QUONFIG_KEYSET).to.deep.equal({publicKeys: [dev.publicEntry]})
-        const fp = fingerprint(pubOfPriv(printed[0]))
+        const fp = fpOfPriv(printed[0])
         expect(push.message).to.equal(
           `qfg: keyset rotate start ${KS}: add pending key ${fp} (write key stays ${current.fingerprint})`,
         )
-        expect(state.pushedAt).to.not.match(/qf1-priv-/)
+        expect(state.pushedAt).to.not.match(/qf[12]-priv-/)
         expect(ctx.stdout).to.contain(`Started rotating ${KS}`)
         expect(ctx.stdout).to.contain(fp)
         expect(ctx.stdout).to.contain('beside the current one')
@@ -488,13 +506,14 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
           'commitSha',
           'currentFingerprint',
           'fingerprint',
+          'format',
           'keyset',
           'privateKeyFile',
           'publicKey',
         ])
         expect(out).to.deep.include({
           currentFingerprint: current.fingerprint,
-          fingerprint: fingerprint(pubOfPriv(entry)),
+          fingerprint: fpOfPriv(entry),
           keyset: KS,
           privateKeyFile: file,
           publicKey: pubEntryOf(entry),
@@ -510,7 +529,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       .command(['keyset rotate start', KS, '--print-private-key', '--json'])
       .it('--print-private-key --json to a pipe: the entry is in the JSON, with the pipe warning on stderr', (ctx) => {
         const out = JSON.parse(ctx.stdout)
-        expect(out.privateKey).to.match(/^qf1-priv-[\w-]{43}$/)
+        expect(out.privateKey).to.match(/^qf2-priv-[\w-]{43}$/)
         expect(pubEntryOf(out.privateKey)).to.equal(out.publicKey)
         expect(ctx.stdout.match(PRIV_RE)).to.have.length(1)
         expect(ctx.stderr).to.contain('stdout is not a terminal')
@@ -824,6 +843,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
               filesChanged: 2,
               keyset: KS,
               newFingerprint: pending.fingerprint,
+              newFormat: 'qf1',
               oldFingerprint: current.fingerprint,
               valuesRewrapped: 4,
             })
@@ -884,6 +904,7 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
                 filesChanged: 2,
                 keyset: KS,
                 newFingerprint: pending.fingerprint,
+                newFormat: 'qf1',
                 oldFingerprint: current.fingerprint,
                 valuesRewrapped: 4,
               })
@@ -1066,14 +1087,24 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
       ['422', {body: {json: {message: 'hook says no'}}, status: 422}],
     ]
     const commands: Array<[string, string[], () => void]> = [
-      ['keyset rotate start', ['keyset rotate start', KS], () => terminal()],
+      ...(MINTS
+        ? [['keyset rotate start', ['keyset rotate start', KS], () => terminal()] as [string, string[], () => void]]
+        : []),
       ['keyset rotate abort', ['keyset rotate abort', KS], () => workspace(twoKeys())],
       [
         'keyset rotate finish',
         ['keyset rotate finish', KS, '--apply'],
         () => workspace(twoKeys({'secrets/b.json': secretDoc('b', current.publicEntry)})),
       ],
-      ['keyset create', ['keyset create', 'QUONFIG_KEYSET_NEW'], () => terminal()],
+      ...(MINTS
+        ? [
+            ['keyset create', ['keyset create', 'QUONFIG_KEYSET_NEW'], () => terminal()] as [
+              string,
+              string[],
+              () => void,
+            ],
+          ]
+        : []),
     ]
     for (const [name, argv, setup] of commands) {
       for (const [label, response] of statuses) {
@@ -1094,6 +1125,42 @@ describe('qfg keyset (qfg-mol-5l7.2)', function () {
             expect(pushes()).to.have.length(1)
           })
       }
+    }
+  })
+
+  describe('on a Node without ML-KEM (qf2 spec 9.4: unsupported_runtime)', () => {
+    // Commands may load src/ (ts-node) or dist/: force the probe in both copies, as a Node below 24.7 answers it.
+    const setters: Array<(value: boolean | undefined) => void> = [setXwingProbeForTesting]
+    before(async () => {
+      const built = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'secrets', 'xwing.js')
+      const dist = (await import(pathToFileURL(built).href)) as {
+        setXwingProbeForTesting: (value: boolean | undefined) => void
+      }
+      setters.push(dist.setXwingProbeForTesting)
+      for (const set of setters) set(false)
+    })
+    after(() => {
+      for (const set of setters) set(undefined)
+    })
+
+    for (const [name, argv] of [
+      ['keyset create', ['keyset create', 'QUONFIG_KEYSET_NEW', '--private-key-file', keyPath('new.key')]],
+      ['keyset rotate start', ['keyset rotate start', KS, '--private-key-file', keyPath('next.key')]],
+    ] as const) {
+      test
+        .stdout()
+        .stderr()
+        .command([...argv])
+        .catch((error) => {
+          expect(error.message).to.match(
+            /qf2 unsupported_runtime: minting an X-Wing key; this needs Node 24\.7 or later/,
+          )
+          expect(error.message).to.contain('nothing was written')
+        })
+        .it(`${name} refuses before any request or key file`, () => {
+          expect(state.requests).to.deep.equal([])
+          expect(fs.readdirSync(keyDir)).to.deep.equal([])
+        })
     }
   })
 

@@ -481,7 +481,8 @@ describe('qf1 library (qfg-mol-hle)', () => {
       expect(fps(`${entryA},${entryA},${formatPrivateKeyEntry(twin)}`)).to.deep.equal([fpA])
       const held = parseKeysetEnv('QUONFIG_KEYSET', `${entryA}`)
       expect(Buffer.from(held.get(fpA)!.publicKey).equals(pubA)).to.be.true
-      expect(Buffer.from(held.get(fpA)!.privateKey).equals(privA)).to.be.true
+      const k = held.get(fpA)!
+      expect(k.format === 'qf1' && Buffer.from(k.privateKey).equals(privA)).to.be.true
     })
 
     it('a public entry or a ; separator is keyset_invalid', () => {

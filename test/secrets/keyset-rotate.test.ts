@@ -63,7 +63,8 @@ describe('keyset rotate planning (qfg-mol-5l7.2)', () => {
       expect(plan.current).to.equal(a.publicEntry)
       expect(plan.currentFingerprint).to.equal(a.fingerprint)
       expect([...plan.fingerprints]).to.deep.equal([a.fingerprint])
-      expect(plan.format.version).to.equal('qf1')
+      expect(plan.currentFormat.version).to.equal('qf1')
+      expect(plan.format.version, 'the pending key is always qf2 (qf2 spec 12)').to.equal('qf2')
     })
 
     it('refuses a keyset that does not exist, pointing at keyset create', () => {
@@ -95,7 +96,7 @@ describe('keyset rotate planning (qfg-mol-5l7.2)', () => {
       ['no publicKeys', {}, 'is not a non-empty list'],
       [
         'a write key of a format this qfg does not know',
-        {publicKeys: ['qf2-pub-abc']},
+        {publicKeys: ['qf3-pub-abc']},
         'format this qfg does not know',
       ],
       ['an invalid write key', {publicKeys: [`qf1-pub-${'A'.repeat(42)}`]}, 'publicKeys[0]'],
@@ -198,7 +199,7 @@ describe('keyset rotate commits (qfg-mol-5l7.2)', () => {
     for (const [parts, why] of [
       [{current: a.privateEntry, pending: b.publicEntry}, /not a public key entry/],
       [{current: a.publicEntry, pending: b.privateEntry}, /not a public key entry/],
-      [{current: a.publicEntry, pending: 'qf2-pub-abc'}, /not a public key entry/],
+      [{current: a.publicEntry, pending: 'qf3-pub-abc'}, /not a public key entry/],
       [{current: a.publicEntry, pending: a.publicEntry}, /the same key/],
       [{current: a.publicEntry, keyset: 'HOME', pending: b.publicEntry}, /invalid keyset name/],
     ] as const) {

@@ -67,26 +67,34 @@ describe('dependency direction: src/verify imports nothing outside src/verify (q
     })
   }
 
-  it('within src/, only src/secrets/qf1.ts mentions the internal qf1 module at all', () => {
+  it('within src/, only src/secrets/qf1.ts (and qf2-internal.ts, itself internal) mention the internal modules', () => {
     // A plain substring search, so template-literal import(), computed
     // specifiers and createRequire forms are caught too.
     const mentions = tsFiles(path.join(root, 'src'))
       .filter((f) => f !== INTERNAL_MODULE)
       .filter((f) => fs.readFileSync(f, 'utf8').includes('qf1-internal'))
       .map((f) => path.relative(root, f).split(path.sep).join('/'))
-    expect(mentions).to.deep.equal(['src/secrets/qf1.ts'])
+    // qf2-internal builds on the qf1 internals (shared env parsing and GCM open); it is internal too.
+    expect(mentions).to.deep.equal(['src/secrets/qf1.ts', 'src/secrets/qf2-internal.ts'])
+    const qf2Mentions = tsFiles(path.join(root, 'src'))
+      .filter((f) => !f.endsWith(`${path.sep}qf2-internal.ts`))
+      .filter((f) => fs.readFileSync(f, 'utf8').includes('qf2-internal'))
+      .map((f) => path.relative(root, f).split(path.sep).join('/'))
+    expect(qf2Mentions).to.deep.equal(['src/secrets/qf1.ts'])
   })
 
   it('src/secrets reads the environment in exactly one place: the default env of decrypt', () => {
     const hits: string[] = []
     for (const f of tsFiles(libDir)) {
       for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
-        if (/\bprocess\b|NODE_ENV|\benv\s*\[\s*["'`]/.test(line)) hits.push(`${path.basename(f)}: ${line.trim()}`)
+        // process.versions (the Node version, named in unsupported_runtime text) is not the environment.
+        if (/\bprocess\b(?!\.versions\.node\b)|NODE_ENV|\benv\s*\[\s*["'`]/.test(line))
+          hits.push(`${path.basename(f)}: ${line.trim()}`)
       }
     }
 
     expect(hits).to.deep.equal([
-      'qf1-internal.ts: export function decrypt(value: string, env: EnvLookup = process.env): string {',
+      'qf1.ts: export function decrypt(value: string, env: Readonly<Record<string, string | undefined>> = process.env): string {',
     ])
   })
 

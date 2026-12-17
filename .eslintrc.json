@@ -41,7 +41,7 @@
     },
     {
       "files": ["src/**/*.ts"],
-      "excludedFiles": ["src/secrets/qf1.ts", "src/secrets/qf1-internal.ts"],
+      "excludedFiles": ["src/secrets/qf1.ts", "src/secrets/qf1-internal.ts", "src/secrets/qf2-internal.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -49,8 +49,8 @@
             "paths": ["domain", "freelist", "smalloc", "punycode", "sys", "querystring", "colors"],
             "patterns": [
               {
-                "group": ["**/qf1-internal", "**/qf1-internal.js"],
-                "message": "Import qf1 from src/secrets/qf1.ts. qf1-internal holds the deterministic test seams and raw primitives (qfg-mol-hle)."
+                "group": ["**/qf1-internal", "**/qf1-internal.js", "**/qf2-internal", "**/qf2-internal.js"],
+                "message": "Import qf1 from src/secrets/qf1.ts. qf1-internal and qf2-internal hold the deterministic test seams and raw primitives (qfg-mol-hle, qfg-71so0.9)."
               }
             ]
           }

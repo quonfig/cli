@@ -26,6 +26,7 @@ import {
   openCommandSnapshot,
 } from '../../../secrets/secret-command.js'
 import {SecretWriteError, keysetCommitMessage, pushWorkspaceFiles} from '../../../secrets/write-secret.js'
+import {MINT_FORMAT} from '../../../secrets/key-formats.js'
 import {shownKeysetName} from '../../../secrets/qf1.js'
 import {checkmark} from '../../../util/color.js'
 
@@ -82,6 +83,9 @@ To back out before finishing: qfg keyset rotate abort <KEYSET>.`
 
     // Error texts cut a long name (spec decision 40); instructions to copy keep it whole.
     const fail = `Cannot start rotating ${shownKeysetName(name)}`
+    // A runtime that cannot mint the new key's format refuses before any key file or commit (qf2 spec 9.4).
+    const refusal = MINT_FORMAT.mintRefusal()
+    if (refusal !== undefined) return this.err(`${fail}: ${refusal}; nothing was written`)
     // Where the private entry will go, decided (and a key file created) before anything is minted or sent.
     let handover: PrivateEntryHandover
     try {
@@ -160,7 +164,13 @@ To back out before finishing: qfg keyset rotate abort <KEYSET>.`
       '',
       'Next, in this order:',
       `  1. Put the new private entry in the env var ${shown} beside the current one (comma-separated)`,
-      `     on every runtime that reads ${shown}, and deploy.`,
+      `     on every runtime that reads ${shown}, and deploy. Paste the ${MINT_FORMAT.privatePrefix} entry whole.`,
+      ...(plan.currentFormat.version === MINT_FORMAT.version
+        ? []
+        : [
+            `     The new key is ${MINT_FORMAT.label}: those runtimes need an SDK that reads ${MINT_FORMAT.version};`,
+            `     qfg keyset rotate finish lists the minimum versions.`,
+          ]),
       `  2. Then run: qfg keyset rotate finish ${shown}`,
       `New values stay encrypted to the write key ${plan.currentFingerprint} until the rotation is finished.`,
       `To back out instead: qfg keyset rotate abort ${shown}`,
@@ -169,6 +179,7 @@ To back out before finishing: qfg keyset rotate abort <KEYSET>.`
       commitSha,
       currentFingerprint: plan.currentFingerprint,
       fingerprint: minted.fingerprint,
+      format: MINT_FORMAT.version,
       keyset: name,
       ...handed.json,
       publicKey: minted.publicEntry,

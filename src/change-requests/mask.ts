@@ -27,6 +27,7 @@
 
 import type {ChangeRequestFile} from './types.js'
 
+import {isSecretString} from '../secrets/qf1.js'
 import {fingerprint} from '../util/redact.js'
 
 export const ENCRYPTED = '[encrypted]'
@@ -36,8 +37,8 @@ type Obj = Record<string, unknown>
 
 const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** A qf1 value (a string starting `qf1:`, qfg-mol-hle): ciphertext. */
-const isEncrypted = (v: unknown): v is Obj => isObject(v) && typeof v.value === 'string' && v.value.startsWith('qf1:')
+/** A qf1 or qf2 value (a string starting `qf1:` or `qf2:`, qfg-mol-hle, qfg-71so0.9): ciphertext. */
+const isEncrypted = (v: unknown): v is Obj => isObject(v) && isSecretString(v.value)
 
 const isConfidentialPlaintext = (v: Obj): boolean =>
   typeof v.type === 'string' && 'value' in v && v.confidential === true && v.type !== 'provided'

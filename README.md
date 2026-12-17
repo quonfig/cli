@@ -1661,14 +1661,16 @@ DESCRIPTION
   ^QUONFIG_KEYSET(_[A-Z0-9]+)*$, for example QUONFIG_KEYSET or
   QUONFIG_KEYSET_PROD.
 
-  This mints a new X25519 key pair on this machine and writes ONE commit that
-  adds secrets.keysets.<KEYSET>.publicKeys = [<public key>] to quonfig.json.
+  This mints a new X-Wing key pair (qf2, post-quantum) on this machine and
+  writes ONE commit that adds secrets.keysets.<KEYSET>.publicKeys =
+  [<public key>] to quonfig.json. Minting needs Node 24.7 or later; on an older
+  Node it refuses before anything is written.
   Changing quonfig.json needs an admin of the workspace. It refuses a keyset
   that already exists, and a quonfig.json not in the layout Quonfig writes
   (two-space JSON), so that nothing but the new keyset changes.
 
   Only after the commit has landed, it hands over the private key entry
-  (qf1-priv-...), once; Quonfig never stores it. With --private-key-file PATH
+  (qf2-priv-...), once; Quonfig never stores it. With --private-key-file PATH
   it writes the entry to that new file (mode 0600) and nowhere else; the file
   is created before anything is minted, so a bad path fails first. Otherwise
   it prints the private key entry to stdout, but only to a terminal: when
@@ -1677,7 +1679,9 @@ DESCRIPTION
 
   Store the entry in your secret manager right away and set it as the value
   of the env var named after the keyset on each runtime that must read these
-  secrets. Writing secrets to the keyset needs only the public key.
+  secrets. Writing secrets to the keyset needs only the public key. Reading
+  them needs an SDK release that reads qf2: 3.1.0 or later of each SDK
+  except Python, which needs 4.1.0.
 
 EXAMPLES
   $ qfg keyset create QUONFIG_KEYSET
@@ -1775,6 +1779,11 @@ DESCRIPTION
   (qfg pull --dir <dir> makes one), run qfg pull, git revert the commit, then
   qfg push.
 
+  A finish onto a qf2 (post-quantum) key re-encrypts qf1 values as qf2: after
+  it, a runtime on an SDK release without qf2 support (the dry run lists the
+  minimum versions) cannot read any value on the keyset, and a revert puts back
+  qf1 values only while the old entry is still held.
+
 EXAMPLES
   $ qfg keyset rotate finish QUONFIG_KEYSET_PROD
 
@@ -1870,10 +1879,11 @@ DESCRIPTION
   When a keyset has more than one public key, it says "rotation in progress",
   with the current and pending fingerprints and the next step.
 
-  Values are counted from their qf1 header (keyset and key fingerprint);
+  Each key shows its format: qf1 (X25519) or qf2 (X-Wing, post-quantum).
+  Values are counted from their header (keyset and key fingerprint);
   nothing is decrypted. It flags values on a keyset or key that quonfig.json
-  does not list, values that are not valid qf1, and values not on the write
-  key.
+  does not list, values that are not valid qf1 or qf2, and values not on the
+  write key.
 
   It never prints a private key, any part of an env var's value, or a secret
   value, and it writes nothing.

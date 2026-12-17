@@ -172,6 +172,15 @@ describe('change-request masking of qf1 secrets (qfg-mol-hle PR 4)', () => {
     expect(text).to.match(/^\s+\+ \s+"value": "\[encrypted, changed]",?$/m)
   })
 
+  it('a qf2 value is masked as encrypted too (qfg-71so0.9)', () => {
+    const qf2 = (tag: string) => `qf2:QUONFIG_KEYSET:0a1b2c3d:${tag}CIPHERTEXTPAYLOAD${'c'.repeat(60)}`
+    const text = renderShow(detail([file(secretText(qf2('OLD')), secretText(qf2('NEW')))])).join('\n')
+    expect(text).to.not.include('CIPHERTEXTPAYLOAD')
+    expect(text).to.not.match(/confidential \*{5}/)
+    expect(text).to.match(/^\s+- \s+"value": "\[encrypted]",?$/m)
+    expect(text).to.match(/^\s+\+ \s+"value": "\[encrypted, changed]",?$/m)
+  })
+
   it('an unchanged qf1 value produces no diff line', () => {
     const before = secretText(QF1_OLD)
     const after = before.replace('"db.password"', '"db.password", "description": "x"')

@@ -32,6 +32,7 @@ import {
 import {
   KEYSET_NAME_RE,
   PUBLIC_KEY_PREFIX,
+  type SecretFormat,
   decodeBase64UrlStrict,
   fingerprintOf,
   invalidKeysetNameText,
@@ -39,6 +40,7 @@ import {
   parseQf1Structure,
   shownKeysetName,
 } from '../verify/secrets.js'
+import {type XwingKey, xwingKeyFromSeed, xwingMissing} from './xwing.js'
 
 // The keyset-name text helpers live with the push hook's parser, so the hook
 // and the CLI word an invalid or long name the same way (cross-SDK rule).
@@ -69,6 +71,8 @@ export const MIN_PAYLOAD = 48
 /** Text prefix of a private key entry (spec 6.1, decision 23). The prefix alone: no key body appears in this repo. */
 export const PRIVATE_KEY_PREFIX = 'qf1-priv-'
 const ENTRY_BODY_CHARS = 43
+/** qf2 spec 6.1: `qf2-priv-` + 43 canonical base64url characters (the 32-byte X-Wing seed). */
+export const QF2_PRIVATE_KEY_PREFIX = 'qf2-priv-'
 
 // ── Errors (spec 9) ──────────────────────────────────────────────────────
 
@@ -83,6 +87,7 @@ export type Qf1ErrorCode =
   | 'keyset_invalid'
   | 'keyset_missing'
   | 'malformed'
+  | 'unsupported_runtime'
   | 'unsupported_version'
 
 /** Public facts an error may carry (spec 9.2). Never key material, env values or plaintext. */
@@ -95,18 +100,26 @@ export type Qf1ErrorFields = {
   keyset?: string
 }
 
+/**
+ * A secret-format error of either format (the class keeps its qf1 name; qf2
+ * spec 9: every qf1 class applies to qf2). The message starts with the
+ * format of the value or key it is about: `qf1 <class>:` or `qf2 <class>:`.
+ */
 export class Qf1Error extends Error {
   readonly code: Qf1ErrorCode
   entry?: number
   fingerprint?: string
+  /** The format the error is about. */
+  readonly format: SecretFormat
   held?: string[]
   keyset?: string
 
   /** `detail` must be built from public facts only (names, fingerprints, positions, lengths). */
-  constructor(code: Qf1ErrorCode, detail: string, fields: Qf1ErrorFields = {}) {
-    super(`qf1 ${code}: ${detail}`)
+  constructor(code: Qf1ErrorCode, detail: string, fields: Qf1ErrorFields = {}, format: SecretFormat = 'qf1') {
+    super(`${format} ${code}: ${detail}`)
     this.name = 'Qf1Error'
     this.code = code
+    this.format = format
     if (fields.entry !== undefined) this.entry = fields.entry
     if (fields.fingerprint !== undefined) this.fingerprint = fields.fingerprint
     if (fields.held !== undefined) this.held = fields.held
@@ -116,6 +129,11 @@ export class Qf1Error extends Error {
 
 const fail = (code: Qf1ErrorCode, detail: string, fields?: Qf1ErrorFields): never => {
   throw new Qf1Error(code, detail, fields)
+}
+
+/** `fail` for an error about a qf2 value or key. */
+export const failQf2 = (code: Qf1ErrorCode, detail: string, fields?: Qf1ErrorFields): never => {
+  throw new Qf1Error(code, detail, fields, 'qf2')
 }
 
 // ── HKDF-SHA256 from HMAC (RFC 5869; spec 5.3) ──────────────────────────
@@ -225,6 +243,28 @@ export function parsePrivateKeyEntry(entry: string): Uint8Array {
 }
 
 /**
+ * Parse a qf2 private key entry (qf2 spec 6.1): `qf2-priv-` + exactly 43
+ * canonical base64url characters, the 32-byte X-Wing seed. Any 32 bytes are
+ * a valid seed. Form only: needs no X-Wing support.
+ */
+export function parseQf2PrivateKeyEntry(entry: string): Uint8Array {
+  if (typeof entry !== 'string' || !entry.startsWith(QF2_PRIVATE_KEY_PREFIX)) {
+    return failQf2('invalid_key_entry', `private key entry does not start with "${QF2_PRIVATE_KEY_PREFIX}"`)
+  }
+
+  const body = entry.slice(QF2_PRIVATE_KEY_PREFIX.length)
+  const bytes = body.length === ENTRY_BODY_CHARS ? decodeBase64UrlStrict(body) : undefined
+  if (!bytes || bytes.length !== 32) {
+    return failQf2(
+      'invalid_key_entry',
+      `private key entry is not "${QF2_PRIVATE_KEY_PREFIX}" followed by ${ENTRY_BODY_CHARS} canonical base64url characters (32 bytes)`,
+    )
+  }
+
+  return bytes
+}
+
+/**
  * Parse a public key entry (`quonfig.json` `publicKeys`): the qfg-verify parser,
  * so writer and hook agree. Rejects top bit set, u >= p and small order.
  */
@@ -251,26 +291,39 @@ export function formatPublicKeyEntry(publicKey: Uint8Array): string {
 
 // ── The keyset env var (spec 6.2) ───────────────────────────────────────
 
-export type HeldKey = {privateKey: Uint8Array; publicKey: Uint8Array}
+/** A private key this machine holds, by format (qf2 spec 6.2 step 5). */
+export type HeldKey =
+  | {format: 'qf1'; privateKey: Uint8Array; publicKey: Uint8Array}
+  | {format: 'qf2'; publicKey: Uint8Array; xwing: XwingKey}
 
 /** Spec 6.2 step 2: ONLY space, tab, CR and LF; never the platform trim (it also strips VT, FF, NBSP, U+2028, ...). */
 const ENV_STRIP_RE = /^[\t\n\r ]+|[\t\n\r ]+$/g
 
 /**
- * Spec 6.2 step 4 (revised by qfg-0wbpl.1): a private entry of a FUTURE qf
- * version (qf2, qf3, ..., qf10, ...). Such an entry is skipped, not parsed and
- * not counted, so a keyset can hold a qf2 key next to its qf1 keys before this
- * version of qfg reads qf2. Anything else that is not a qf1 private key (qf0,
- * upper case, a public entry, a bad character, whitespace inside) is still
+ * qf2 spec 6.2 step 4: a private entry of a FUTURE qf version (qf3, ...,
+ * qf10, ...). Such an entry is skipped, not parsed and not counted, so a
+ * keyset can hold a later key before this version of qfg reads it. `qf2` is
+ * no longer future: a `qf2-priv-` entry is parsed, and a malformed one fails
+ * the keyset. Anything else that is not a qf1 or qf2 private key (qf0, upper
+ * case, a public entry, a bad character, whitespace inside) is
  * keyset_invalid. Trade-off accepted in the spec: a typo in the version digit
  * gives a warning and key_not_held instead of failing the whole keyset.
  */
-const FUTURE_PRIVATE_ENTRY_RE = /^(qf(?:[2-9]|[1-9]\d+))-priv-[\w-]+$/
+const FUTURE_PRIVATE_ENTRY_RE = /^(qf(?:[3-9]|[1-9]\d+))-priv-[\w-]+$/
 
 /** A skipped future-version entry: its 1-based position and version prefix (`qf2`). Never its body. */
 export type SkippedKeyEntry = {entry: number; version: string}
 
-export type ParsedKeysetEnv = {held: Map<string, HeldKey>; skipped: SkippedKeyEntry[]}
+export type ParsedKeysetEnv = {
+  held: Map<string, HeldKey>
+  skipped: SkippedKeyEntry[]
+  /**
+   * 1-based positions of well-formed `qf2-priv-` entries this runtime cannot
+   * use (no X-Wing, qf2 spec 6.2): held, not usable, left out of the collision
+   * check. No warning; the first qf2 value says what is missing.
+   */
+  unusable: number[]
+}
 
 /**
  * Where the warning about skipped entries goes. The library itself never
@@ -304,8 +357,12 @@ export function skippedEntriesWarning(keyset: string, skipped: readonly SkippedK
  * different public keys with one fingerprint make the keyset invalid. A
  * future-version entry is skipped with one warning (spec 6.2 step 4).
  */
-export function parseKeysetEnv(keyset: string, value: string | undefined): Map<string, HeldKey> {
-  const {held, skipped} = parseKeysetEnvDetailed(keyset, value)
+export function parseKeysetEnv(
+  keyset: string,
+  value: string | undefined,
+  errorFormat: SecretFormat = 'qf1',
+): Map<string, HeldKey> {
+  const {held, skipped} = parseKeysetEnvWith(parsePrivateKeyEntry, keyset, value, errorFormat)
   if (skipped.length > 0) keysetWarningSink(skippedEntriesWarning(keyset, skipped))
   return held
 }
@@ -313,6 +370,35 @@ export function parseKeysetEnv(keyset: string, value: string | undefined): Map<s
 /** parseKeysetEnv without the warning: the held keys plus the skipped future-version entries. */
 export function parseKeysetEnvDetailed(keyset: string, value: string | undefined): ParsedKeysetEnv {
   return parseKeysetEnvWith(parsePrivateKeyEntry, keyset, value)
+}
+
+/**
+ * The keyset env var for a reader of a `format` value: only the variable the
+ * value's keyset names, own property only, keyset_missing worded for a value
+ * (spec 8 step 2). Warns about skipped future entries through the sink.
+ */
+export function readKeysetForValue(
+  keyset: string,
+  fp: string,
+  env: EnvLookup,
+  format: SecretFormat,
+): Map<string, HeldKey> {
+  const shown = shownKeysetName(keyset)
+  const raw = Object.hasOwn(env, keyset) ? env[keyset] : undefined
+  try {
+    return parseKeysetEnv(keyset, raw, format)
+  } catch (error) {
+    if (error instanceof Qf1Error && error.code === 'keyset_missing') {
+      throw new Qf1Error(
+        'keyset_missing',
+        `value is encrypted to ${shown} fingerprint ${fp}; this machine has no ${shown}`,
+        {fingerprint: fp, keyset},
+        format,
+      )
+    }
+
+    throw error
+  }
 }
 
 /**
@@ -324,20 +410,27 @@ export function parseKeysetEnvWith(
   parseEntry: (entry: string) => Uint8Array,
   keyset: string,
   value: string | undefined,
+  /** The format of the value being read, for the error prefix only. */
+  errorFormat: SecretFormat = 'qf1',
 ): ParsedKeysetEnv {
   const shown = shownKeysetName(keyset)
+  const failHere = (code: Qf1ErrorCode, detail: string, fields?: Qf1ErrorFields): never => {
+    throw new Qf1Error(code, detail, fields, errorFormat)
+  }
+
   if (value === undefined || value === null) {
-    return fail('keyset_missing', `this machine has no ${shown}`, {keyset})
+    return failHere('keyset_missing', `this machine has no ${shown}`, {keyset})
   }
 
   const entries = String(value)
     .split(',')
     .map((piece) => piece.replaceAll(ENV_STRIP_RE, ''))
     .filter((piece) => piece.length > 0)
-  if (entries.length === 0) return fail('keyset_missing', `${shown} is set but holds no keys`, {keyset})
+  if (entries.length === 0) return failHere('keyset_missing', `${shown} is set but holds no keys`, {keyset})
 
   const held = new Map<string, HeldKey>()
   const skipped: SkippedKeyEntry[] = []
+  const unusable: number[] = []
   for (const [index, entry] of entries.entries()) {
     const future = FUTURE_PRIVATE_ENTRY_RE.exec(entry)
     if (future) {
@@ -345,32 +438,84 @@ export function parseKeysetEnvWith(
       continue
     }
 
-    let privateKey: Uint8Array
-    try {
-      privateKey = parseEntry(entry)
-    } catch (error) {
-      if (!(error instanceof Qf1Error) || error.code !== 'invalid_key_entry') throw error
-      return fail('keyset_invalid', `${shown} entry ${index + 1} is not a qf1 private key`, {
-        entry: index + 1,
-        keyset,
-      })
+    let key: HeldKey
+    if (entry.startsWith(QF2_PRIVATE_KEY_PREFIX)) {
+      let seed: Uint8Array
+      try {
+        seed = parseQf2PrivateKeyEntry(entry)
+      } catch (error) {
+        if (!(error instanceof Qf1Error) || error.code !== 'invalid_key_entry') throw error
+        return failHere('keyset_invalid', `${shown} entry ${index + 1} is not a qf2 private key`, {
+          entry: index + 1,
+          keyset,
+        })
+      }
+
+      if (xwingMissing() !== undefined) {
+        unusable.push(index + 1)
+        continue
+      }
+
+      const xwing = xwingKeyFromSeed(seed)
+      seed.fill(0)
+      key = {format: 'qf2', publicKey: new Uint8Array(xwing.publicKey), xwing}
+    } else {
+      let privateKey: Uint8Array
+      try {
+        privateKey = parseEntry(entry)
+      } catch (error) {
+        if (!(error instanceof Qf1Error) || error.code !== 'invalid_key_entry') throw error
+        return failHere('keyset_invalid', `${shown} entry ${index + 1} is not a qf1 private key`, {
+          entry: index + 1,
+          keyset,
+        })
+      }
+
+      key = {format: 'qf1', privateKey, publicKey: publicKeyFromPrivate(privateKey)}
     }
 
-    const publicKey = publicKeyFromPrivate(privateKey)
-    const fp = fingerprint(publicKey)
+    // qf2 spec 4: a collision is checked across both formats.
+    const fp = fingerprint(key.publicKey)
     const existing = held.get(fp)
     if (existing) {
-      if (Buffer.from(existing.publicKey).equals(publicKey)) continue // one key, written twice or clamp-equivalent
-      return fail('keyset_invalid', `${shown} holds two different keys with fingerprint ${fp}`, {
+      // one key, written twice or clamp-equivalent; a qf1 and a qf2 key never compare equal (lengths differ)
+      if (Buffer.from(existing.publicKey).equals(key.publicKey)) continue
+      return failHere('keyset_invalid', `${shown} holds two different keys with fingerprint ${fp}`, {
         fingerprint: fp,
         keyset,
       })
     }
 
-    held.set(fp, {privateKey, publicKey})
+    held.set(fp, key)
   }
 
-  return {held, skipped}
+  return {held, skipped, unusable}
+}
+
+/**
+ * The key_not_held error for a `format` value whose fingerprint `fp` is not a
+ * `format` key of the keyset (qf2 spec 8 step 4: lookup is by keyset, format
+ * and fingerprint). Lists every held fingerprint, sorted; one of the other
+ * format is marked with its format (qf2 spec 9.2).
+ */
+export function keyNotHeld(
+  keyset: string,
+  fp: string,
+  held: ReadonlyMap<string, HeldKey>,
+  format: SecretFormat,
+): Qf1Error {
+  const shown = shownKeysetName(keyset)
+  const heldFps = [...held.keys()].sort()
+  const listed = heldFps.map((f) => {
+    const other = held.get(f)!.format
+    return other === format ? f : `${f} (${other})`
+  })
+  return new Qf1Error(
+    'key_not_held',
+    `value is encrypted to ${shown} fingerprint ${fp}; this machine holds ${shown} fingerprints [${listed.join(', ')}]`,
+    {fingerprint: fp, held: heldFps, keyset},
+    format,
+  )
 }
 
 // ── Ciphertext string (spec 3) ──────────────────────────────────────────
@@ -426,7 +571,7 @@ export function buildAad(keyset: string, fp: string): Uint8Array {
 // ── Encrypt (spec 7) ────────────────────────────────────────────────────
 
 /** True when the UTF-16 string has no unpaired surrogate (spec 3.3); an own scan, not String.prototype.isWellFormed. */
-function isWellFormedUtf16(s: string): boolean {
+export function isWellFormedUtf16(s: string): boolean {
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i) // eslint-disable-line unicorn/prefer-code-point -- UTF-16 code units are the point
     if (c >= 0xd8_00 && c <= 0xdb_ff) {
@@ -544,38 +689,17 @@ export type EnvLookup = Readonly<Record<string, string | undefined>>
  * passed spec 2; looks the key up by (keyset, fingerprint), never by trying
  * keys. Throws Qf1Error.
  */
-export function decrypt(value: string, env: EnvLookup = process.env): string {
+export function decrypt(value: string, env: EnvLookup): string {
   // 1. parse (malformed, unsupported_version, invalid_keyset_name)
   const parsed = parseQf1(value)
   const {aad, ciphertextAndTag, ephemeralPublicKey, keyset} = parsed
   const fp = parsed.fingerprint
   const shown = shownKeysetName(keyset)
   // 2. the one env var (own property only), parsed per 6.2 (keyset_missing, keyset_invalid)
-  const raw = Object.hasOwn(env, keyset) ? env[keyset] : undefined
-  let held: Map<string, HeldKey>
-  try {
-    held = parseKeysetEnv(keyset, raw)
-  } catch (error) {
-    if (error instanceof Qf1Error && error.code === 'keyset_missing') {
-      return fail('keyset_missing', `value is encrypted to ${shown} fingerprint ${fp}; this machine has no ${shown}`, {
-        fingerprint: fp,
-        keyset,
-      })
-    }
-
-    throw error
-  }
-
-  // 3. lookup by fingerprint (key_not_held)
+  const held = readKeysetForValue(keyset, fp, env, 'qf1')
+  // 3. lookup by keyset, format and fingerprint (key_not_held); never a key of the other format
   const key = held.get(fp)
-  if (!key) {
-    const heldFps = [...held.keys()].sort()
-    return fail(
-      'key_not_held',
-      `value is encrypted to ${shown} fingerprint ${fp}; this machine holds ${shown} fingerprints [${heldFps.join(', ')}]`,
-      {fingerprint: fp, held: heldFps, keyset},
-    )
-  }
+  if (!key || key.format !== 'qf1') throw keyNotHeld(keyset, fp, held, 'qf1')
 
   // 4. shared secret (invalid_ephemeral_key)
   const sharedSecret = x25519(key.privateKey, ephemeralPublicKey)
@@ -588,6 +712,31 @@ export function decrypt(value: string, env: EnvLookup = process.env): string {
 
   // 5-6. derive, then GCM with the header as AAD (decrypt_failed)
   const {aesKey, nonce} = deriveKeyAndNonce(sharedSecret, ephemeralPublicKey, key.publicKey)
+  return openSealed({aad, aesKey, ciphertextAndTag, fp, keyset, nonce}, 'qf1')
+}
+
+/**
+ * Spec 8 steps 6-7, shared by both formats: AES-256-GCM-Decrypt with the
+ * header as AAD, then strict UTF-8 (a leading U+FEFF is part of the value).
+ * Both failures are decrypt_failed.
+ */
+export function openSealed(
+  input: {
+    aad: Uint8Array
+    aesKey: Uint8Array
+    ciphertextAndTag: Uint8Array
+    fp: string
+    keyset: string
+    nonce: Uint8Array
+  },
+  format: SecretFormat,
+): string {
+  const {aad, aesKey, ciphertextAndTag, fp, keyset, nonce} = input
+  const shown = shownKeysetName(keyset)
+  const failHere = (detail: string): never => {
+    throw new Qf1Error('decrypt_failed', detail, {fingerprint: fp, keyset}, format)
+  }
+
   const tagStart = ciphertextAndTag.length - TAG_LENGTH
   const decipher = createDecipheriv('aes-256-gcm', aesKey, nonce, {authTagLength: TAG_LENGTH})
   decipher.setAAD(aad)
@@ -596,17 +745,13 @@ export function decrypt(value: string, env: EnvLookup = process.env): string {
   try {
     plaintextBytes = Buffer.concat([decipher.update(ciphertextAndTag.subarray(0, tagStart)), decipher.final()])
   } catch {
-    return fail('decrypt_failed', `authentication failed for ${shown} fingerprint ${fp}`, {fingerprint: fp, keyset})
+    return failHere(`authentication failed for ${shown} fingerprint ${fp}`)
   }
 
-  // 7. strict UTF-8; a leading U+FEFF is part of the value (decrypt_failed)
   try {
     return new TextDecoder('utf8', {fatal: true, ignoreBOM: true}).decode(plaintextBytes)
   } catch {
-    return fail('decrypt_failed', `the ${shown} fingerprint ${fp} plaintext is not valid UTF-8`, {
-      fingerprint: fp,
-      keyset,
-    })
+    return failHere(`the ${shown} fingerprint ${fp} plaintext is not valid UTF-8`)
   } finally {
     plaintextBytes.fill(0)
   }

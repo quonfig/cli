@@ -18,7 +18,10 @@ import {expect} from 'chai'
 import type {ConfigPushInput} from '../../src/push/run-push.js'
 
 import {KeysetCommandError} from '../../src/secrets/keyset-admin.js'
+import {keyFormat} from '../../src/secrets/key-formats.js'
 import {planRotateFinish} from '../../src/secrets/keyset-finish.js'
+import {qf2ReaderRequirements} from '../../src/secrets/qf2-readers.js'
+import {setXwingProbeForTesting, xwingMissing} from '../../src/secrets/xwing.js'
 import {decrypt, encrypt} from '../../src/secrets/qf1.js'
 import {keysetWriteFailure} from '../../src/secrets/secret-command.js'
 import {
@@ -628,5 +631,79 @@ describe('keyset rotate finish commit (qfg-mol-5l7.3)', () => {
       push,
     ).catch((error_) => error_)
     expect(error.message).to.contain('the commit message does not describe this write')
+  })
+})
+
+describe('keyset rotate finish from a qf1 key to a qf2 key (qfg-71so0.9)', () => {
+  // keyset rotate start always mints qf2, so a qf1 keyset finishes onto a qf2 key.
+  before(function () {
+    if (xwingMissing() !== undefined) this.skip()
+  })
+
+  it('re-encrypts every qf1 value on the old key as qf2 to the new key, and says the next format is qf2', () => {
+    const qf2 = keyFormat('qf2')
+    const minted = qf2.mint(new Set([cur.fingerprint, dev.fingerprint]))
+    const env = {QUONFIG_KEYSET: dev.privateEntry, [KS]: `${cur.privateEntry},${minted.privateEntry}`}
+    // Old-key values in default (targeting and fallback) and production, plus another keyset's value.
+    const before = {
+      mixed: doc(
+        'mixed',
+        [rule(enc(PLAIN[0]), target), rule(enc(PLAIN[1]))],
+        [
+          {id: 'production', rules: [rule(enc(PLAIN[2]))]},
+          {id: 'staging', rules: [rule(onDev)]},
+        ],
+      ),
+    }
+    const quonfig = manifest([cur.publicEntry, minted.publicEntry])
+    const plan = planRotateFinish(workspace({mixed: before.mixed}, quonfig), KS, env)
+    expect(plan.nextFormat).to.equal('qf2')
+    expect(plan.nextFingerprint).to.equal(minted.fingerprint)
+    expect(JSON.parse(plan.files[0].afterJson).secrets.keysets[KS].publicKeys).to.deep.equal([minted.publicEntry])
+    const old = valuesOf(before.mixed)
+    const now = valuesOf(plan.files[1].afterJson)
+    for (const [j, value] of now.entries()) {
+      if (old[j].startsWith(`qf1:${KS}:${cur.fingerprint}:`)) {
+        expect(value.startsWith(`qf2:${KS}:${minted.fingerprint}:`), `value ${j}`).to.equal(true)
+        expect(decrypt(value, {[KS]: minted.privateEntry})).to.equal(decrypt(old[j], {[KS]: cur.privateEntry}))
+      } else {
+        expect(value, `value ${j} untouched`).to.equal(old[j])
+      }
+    }
+  })
+
+  it('on a Node without ML-KEM it refuses with unsupported_runtime, not "missing entry", before anything is written', () => {
+    const minted = keyFormat('qf2').mint(new Set([cur.fingerprint, dev.fingerprint]))
+    const env = {QUONFIG_KEYSET: dev.privateEntry, [KS]: `${cur.privateEntry},${minted.privateEntry}`}
+    const quonfig = manifest([cur.publicEntry, minted.publicEntry])
+    setXwingProbeForTesting(false)
+    try {
+      const error = thrown(() => planRotateFinish(workspace({mixed: untouched()}, quonfig), KS, env))
+      expect(error).to.be.instanceOf(KeysetCommandError)
+      expect(error.message).to.contain('unsupported_runtime')
+      expect(error.message).to.contain('Node 24.7')
+      expect(error.message).to.not.contain('does not hold')
+      expect(error.message).to.not.contain(minted.privateEntry.slice(9))
+    } finally {
+      setXwingProbeForTesting()
+    }
+  })
+
+  it('lists the minimum qf2 readers, one line per SDK plus qfg itself', () => {
+    const lines = qf2ReaderRequirements(KS, '0.9.0')
+    expect(lines[0]).to.contain(`every value on ${KS} is qf2`)
+    for (const sdk of [
+      '@quonfig/node 3.1.0',
+      'sdk-go/v3 v3.1.0',
+      'quonfig (PyPI) 4.1.0',
+      'quonfig (RubyGems) 3.1.0',
+      'Quonfig.Sdk 3.1.0',
+      'com.quonfig:sdk-java 3.1.0',
+    ]) {
+      expect(lines.join('\n'), sdk).to.contain(sdk)
+    }
+
+    expect(lines.at(-1)).to.contain('qfg 0.9.0 or later')
+    expect(lines.at(-1)).to.contain('Node 24.7')
   })
 })

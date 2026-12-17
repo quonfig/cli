@@ -3,7 +3,7 @@ import {Args} from '@oclif/core'
 import type {JsonObj} from '../../result.js'
 
 import {APICommand} from '../../index.js'
-import {keyFormat} from '../../secrets/key-formats.js'
+import {MINT_FORMAT} from '../../secrets/key-formats.js'
 import {KeysetCommandError, addKeysetToManifest, checkNewKeysetName} from '../../secrets/keyset-admin.js'
 import {
   HandoverFailedError,
@@ -46,14 +46,16 @@ on every runtime that reads its secrets. It matches
 ^QUONFIG_KEYSET(_[A-Z0-9]+)*$, for example QUONFIG_KEYSET or
 QUONFIG_KEYSET_PROD.
 
-This mints a new X25519 key pair on this machine and writes ONE commit that
-adds secrets.keysets.<KEYSET>.publicKeys = [<public key>] to quonfig.json.
+This mints a new X-Wing key pair (qf2, post-quantum) on this machine and
+writes ONE commit that adds secrets.keysets.<KEYSET>.publicKeys =
+[<public key>] to quonfig.json. Minting needs Node 24.7 or later; on an older
+Node it refuses before anything is written.
 Changing quonfig.json needs an admin of the workspace. It refuses a keyset
 that already exists, and a quonfig.json not in the layout Quonfig writes
 (two-space JSON), so that nothing but the new keyset changes.
 
 Only after the commit has landed, it hands over the private key entry
-(qf1-priv-...), once; Quonfig never stores it. With --private-key-file PATH
+(qf2-priv-...), once; Quonfig never stores it. With --private-key-file PATH
 it writes the entry to that new file (mode 0600) and nowhere else; the file
 is created before anything is minted, so a bad path fails first. Otherwise
 it prints the private key entry to stdout, but only to a terminal: when
@@ -62,7 +64,9 @@ unless --print-private-key is given. If the commit fails, no key is shown.
 
 Store the entry in your secret manager right away and set it as the value
 of the env var named after the keyset on each runtime that must read these
-secrets. Writing secrets to the keyset needs only the public key.`
+secrets. Writing secrets to the keyset needs only the public key. Reading
+them needs an SDK release that reads qf2: 3.1.0 or later of each SDK
+except Python, which needs 4.1.0.`
 
   static examples = [
     '<%= config.bin %> <%= command.id %> QUONFIG_KEYSET',
@@ -84,6 +88,10 @@ secrets. Writing secrets to the keyset needs only the public key.`
         return this.err(`Cannot create keyset: ${error.message}; nothing was written`)
       throw error
     }
+
+    // A runtime that cannot mint the key's format refuses before any key file or commit (qf2 spec 9.4).
+    const refusal = MINT_FORMAT.mintRefusal()
+    if (refusal !== undefined) return this.err(`Cannot create keyset: ${refusal}; nothing was written`)
 
     // Where the private entry will go, decided (and a key file created) before anything is minted or sent.
     let handover: PrivateEntryHandover
@@ -113,11 +121,11 @@ secrets. Writing secrets to the keyset needs only the public key.`
       )
     }
 
-    let minted: ReturnType<ReturnType<typeof keyFormat>['mint']>
+    let minted: ReturnType<typeof MINT_FORMAT.mint>
     let commitSha: string
     try {
       // A new keyset has no fingerprints yet, so nothing can collide (spec 4).
-      minted = keyFormat('qf1').mint(new Set())
+      minted = MINT_FORMAT.mint(new Set())
       const afterJson = addKeysetToManifest(target.snapshot.readFile('quonfig.json'), name, minted.publicEntry)
       ;({commitSha} = await pushWorkspaceFiles({
         files: [{afterJson, path: 'quonfig.json'}],
@@ -168,6 +176,7 @@ secrets. Writing secrets to the keyset needs only the public key.`
     return this.ok(text, {
       commitSha,
       fingerprint: minted.fingerprint,
+      format: MINT_FORMAT.version,
       keyset: name,
       ...handed.json,
       publicKey: minted.publicEntry,
