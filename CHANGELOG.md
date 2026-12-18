@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.1 - 2026-12-18
+
+- **docs: the bundled agent skill is synced to skills v1.4.1.** `qfg agent install-skill` now writes a skill that says new keysets and rotations mint post-quantum qf2 keys from qfg 0.18.0, lists the minimum SDK and runtime that reads a `qf2:` value, and tells agents to have the human confirm every runtime that reads a keyset is on one before `keyset rotate finish --apply` onto a qf2 key.
+
 ## 0.18.0 - 2026-12-17
 
 - **feat(secrets): qfg reads and writes qf2 (X-Wing, post-quantum) secrets.** A `qf2:<KEYSET>:<fp>:...` value is decrypted with a `qf2-priv-` entry in the keyset's env var, looked up by keyset, format and fingerprint. A keyset may hold qf1 and qf2 keys side by side. `qfg secret set` (`create --secret`, `set-default --secret`) encrypts in the format of the keyset's write key. Errors use the same classes as the SDKs. (qfg-71so0.9)
