@@ -1419,14 +1419,14 @@ __metadata:
     "@oclif/plugin-warn-if-update-available": "npm:3.2.0"
     "@oclif/prettier-config": "npm:^0.2.2"
     "@oclif/test": "npm:^3"
-    "@quonfig/node": "npm:^3.0.0"
+    "@quonfig/node": "npm:^3.1.0"
     "@types/chai": "npm:^4"
     "@types/common-tags": "npm:^1.8.4"
     "@types/lodash.camelcase": "npm:^4.3.9"
     "@types/mocha": "npm:^10.0.10"
     "@types/mustache": "npm:^4.2.5"
     "@types/node": "npm:^18"
-    acorn: "npm:^8.19.0"
+    acorn: "npm:^8.19.2"
     acorn-walk: "npm:^8.3.5"
     ajv: "npm:^8.20.0"
     ajv-formats: "npm:^3.0.1"
@@ -1446,10 +1446,10 @@ __metadata:
     msw: "npm:^2.15.0"
     mustache: "npm:^4.2.0"
     oclif: "npm:^4.24.0"
-    prettier: "npm:^3.9.10"
+    prettier: "npm:^3.10.3"
     shx: "npm:^0.4.0"
     ts-node: "npm:^10.9.1"
-    tsx: "npm:^4.23.15"
+    tsx: "npm:^4.23.16"
     typescript: "npm:^5"
     zod: "npm:^4.6.7"
   bin:
@@ -1457,9 +1457,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@quonfig/node@npm:^3.0.0":
-  version: 3.0.0
-  resolution: "@quonfig/node@npm:3.0.0"
+"@quonfig/node@npm:^3.1.0":
+  version: 3.1.0
+  resolution: "@quonfig/node@npm:3.1.0"
   dependencies:
     eventsource: "npm:^4.1.0"
     murmurhash: "npm:^2.0.1"
@@ -1471,7 +1471,7 @@ __metadata:
       optional: true
     winston:
       optional: true
-  checksum: 10c0/388d88d2b38bb30efb6cbe1b40e7ae65c016fd2d6173da9ab4b3cf5f28ddbe380280ee93845d24d6de7080fb5c6dbe00b4b5efd781eaae0068841f6b5e453516
+  checksum: 10c0/1b8492c7ea64f9690b9fdfcb4b3959e31edcf7370b653c2f50bb284dcda3ad7d63313e53b128105282e030b384553045526a05d705b3d122f8589cf08a1e65dc
   languageName: node
   linkType: hard
 
@@ -2223,12 +2223,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"acorn@npm:^8.19.0":
-  version: 8.19.0
-  resolution: "acorn@npm:8.19.0"
+"acorn@npm:^8.19.2":
+  version: 8.19.2
+  resolution: "acorn@npm:8.19.2"
   bin:
     acorn: bin/acorn
-  checksum: 10c0/21007e0ca638dd13d44a0ad26856b7a885cc6c4319cd2bc71694bc8ec3f0606c23ecd12b157e167f909d9d2b2d68d5b50fe3f54211b1aab7c3451a7c801fe62e
+  checksum: 10c0/516a1ece96b716c478762da1a65d89cd0ad4e9bd38626ca01bfad8f13b39d709d3fe709172cade7a6a64e025ffd12d14d17427bb44055d8680222e4738d51d76
   languageName: node
   linkType: hard
 
@@ -6376,12 +6376,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"prettier@npm:^3.9.10":
-  version: 3.9.10
-  resolution: "prettier@npm:3.9.10"
+"prettier@npm:^3.10.3":
+  version: 3.10.3
+  resolution: "prettier@npm:3.10.3"
   bin:
     prettier: bin/prettier.cjs
-  checksum: 10c0/0b3531593aa6fb36ac6baf629cb058bda472c59a6938774f931fe55283a07c62e6f56e621b043a82d8a3e21fc284c08c34f9e539fc70072635f79b7bae1a1067
+  checksum: 10c0/28437b5b3df06d93413e9e058a831896d1489eb685007ce88305a859127ec756ca59d7a50869b4165b01b7f0d18c334d24976848c2f1a63259b2b94db83fa471
   languageName: node
   linkType: hard
 
@@ -7429,9 +7429,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tsx@npm:^4.23.15":
-  version: 4.23.15
-  resolution: "tsx@npm:4.23.15"
+"tsx@npm:^4.23.16":
+  version: 4.23.16
+  resolution: "tsx@npm:4.23.16"
   dependencies:
     esbuild: "npm:~0.28.0"
     fsevents: "npm:~2.3.3"
@@ -7440,7 +7440,7 @@ __metadata:
       optional: true
   bin:
     tsx: dist/cli.mjs
-  checksum: 10c0/3c5fc53e578da87d3a63565286b1ecbb0e01b9bb646daec1957294ef890d14f22cc67bb4b09b5daffab0e7ce0217b1e7645393feb0f524b1ddf26ae9595d7e75
+  checksum: 10c0/6ed1322e3ddcf7bbed66c8a70ae80fb7408a70611ac2b92211b6de0e23fc1c4baed1c82af5aac8b88541faa0a4961bd51c6b57582d6dac65e9c40cfe5a8fdfad
   languageName: node
   linkType: hard
 
